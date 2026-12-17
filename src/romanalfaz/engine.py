@@ -318,6 +318,26 @@ class Suggestion(NamedTuple):
 
 
 # ******************************************************************************
+class Segmentation(NamedTuple):
+    """Arabic-script word segmentation result pairing the segmented phrase
+    with its spelling-corrected variant and the total edit distance.
+
+    All fields have defaults, so ``Segmentation()`` constructs the blank
+    (empty) segmentation that :py:meth:`RomanAlfaz.wordSegmentation` returns
+    for empty input or an engine with no arabic-script words.
+    """
+
+    segmented: str = ""
+    """(str): The input words separated by spaces, preserving the input spelling."""
+    corrected: str = ""
+    """(str): The same segmentation with spelling corrections applied, as enabled
+    by the ``distance`` argument of :py:meth:`RomanAlfaz.wordSegmentation`."""
+    distance: int = 0
+    """(int): The total edit distance between the input and the corrected
+    segmentation, counting the inserted spaces."""
+
+
+# ******************************************************************************
 class RomanAlfaz:
     """
     `RomanAlfaz` facilitates fuzzy matching between input roman-script
@@ -332,13 +352,19 @@ class RomanAlfaz:
     Attributes:
         symSpell (SymSpell): The underlying SymSpell engine instance used to perform
             efficient, high-performance edit-distance lookups and spelling corrections.
+        arabicSymSpell (SymSpell): A second SymSpell engine keyed by the normalized
+            arabic-script words of the aggregate vocabulary, backing wordSegmentation.
+            Rebuilt from the aggregate vocabulary on every recompileLookup, so it
+            stays in sync with all attached vocabularies.
         reverseMapping (defaultdict[str, set[tuple[str, int]]]): A lookup table mapping
             encoded Roman words to a set of their original native script Arabic variants
             along with their aggregate frequencies. Used to resolve homonyms during queries.
         arabicWords (set[str]): The normalized arabic-script forms of every dictionary
             word, for O(1) existence checks in hasWord. Rebuilt from the aggregate
             vocabulary on every recompileLookup, so it stays in sync with all attached
-            vocabularies.
+            vocabularies. Deliberately mirrors arabicSymSpell's dictionary keys: the
+            existence contract is independent of the segmentation index's
+            configuration, so identical keys are kept in two structures on purpose.
         minRomanWordLength (int | None): The minimum length, in characters, of the
             encoded roman words in the aggregate dictionary. None when the dictionary
             is empty. Recomputed from the aggregate vocabulary on every recompileLookup,
@@ -368,6 +394,13 @@ class RomanAlfaz:
         # Initialize the underlying SymSpell engine used for edit-distance algorithms.
         self.symSpell = SymSpell(distance_comparer=EditDistance(DistanceAlgorithm.DAMERAU_OSA_FAST))
 
+        # Initialize the second SymSpell engine, keyed by the normalized
+        # arabic-script words of the aggregate vocabulary, which backs
+        # wordSegmentation. recompileLookup rebuilds it alongside self.symSpell.
+        self.arabicSymSpell = SymSpell(
+            distance_comparer=EditDistance(DistanceAlgorithm.DAMERAU_OSA_FAST)
+        )
+
         # Create a many-to-many mapping structure (specifically, a dictionary of sets)
         # designed to handle cases where multiple arabic-script words might share
         # the same roman-script spelling.  This code stores a set (an unordered
@@ -381,6 +414,8 @@ class RomanAlfaz:
         # Holds the normalized arabic-script forms of every dictionary word for
         # O(1) existence checks in hasWord. Rebuilt from the aggregate vocabulary
         # on every recompileLookup, so it stays in sync with all attached vocabularies.
+        # Deliberately mirrors arabicSymSpell's keys as an independent existence
+        # check; see the STAGE 2b note in recompileLookup.
         self.arabicWords: set[str] = set()
 
         # Holds the minimum and maximum length (in characters) of the encoded
@@ -476,12 +511,13 @@ class RomanAlfaz:
 
         This method acts as a central data processor. It flattens all attached
         source vocabularies, resolves multi-source word collisions by summing
-        their frequencies, and fully rebuilds both the SymSpell fuzzy-search
-        index and the Arabic reverse mapping. It also recomputes the min/max
-        encoded-roman word length statistics from the aggregate vocabulary. The
-        rebuild is atomic: the new engines are populated into fresh structures
-        and swapped in only when the build succeeds, so a failed build leaves
-        the previously compiled state, including the length statistics, intact.
+        their frequencies, and fully rebuilds the SymSpell fuzzy-search index, the
+        arabic-script segmentation index, and the Arabic reverse mapping. It also
+        recomputes the min/max encoded-roman word length statistics from the
+        aggregate vocabulary. The rebuild is atomic: the new engines are
+        populated into fresh structures and swapped in only when the build
+        succeeds, so a failed build leaves the previously compiled state,
+        including the length statistics, intact.
 
         Raises:
             AssertionError: If a stored word contains characters outside the
@@ -498,6 +534,9 @@ class RomanAlfaz:
         # so a failed build leaves the previously compiled state intact
         # (dead records are discarded wholesale when the fresh engines commit).
         freshSymSpell = SymSpell(distance_comparer=EditDistance(DistanceAlgorithm.DAMERAU_OSA_FAST))
+        freshArabicSymSpell = SymSpell(
+            distance_comparer=EditDistance(DistanceAlgorithm.DAMERAU_OSA_FAST)
+        )
         freshReverseMapping: defaultdict[str, set[tuple[str, int]]] = defaultdict(set)
         freshArabicWords: set[str] = set()
         freshMinRomanWordLength: int | None = None
@@ -513,7 +552,16 @@ class RomanAlfaz:
         # STAGE 2b: Index arabic-script words for direct existence checks --------
         # Project the aggregate vocabulary into normalized arabic-script keys so
         # hasWord can answer word-presence queries in O(1) without fuzzy matching.
-        freshArabicWords = {normalize(w) for w in aggregateCounter}
+        # Distinct surface forms that normalize to the same key have their
+        # frequencies summed (the same collision handling as the roman side), and
+        # the counter feeds the arabic-script segmentation engine in STAGE 4.
+        # The set deliberately mirrors the segmentation engine's keys: the
+        # existence check stays independent of the index's configuration, and
+        # the atomic rebuild keeps both structures in sync by construction.
+        freshArabicFreqCounter: Counter[str] = Counter()
+        for arabicWord, freq in aggregateCounter.items():
+            freshArabicFreqCounter[normalize(arabicWord)] += freq
+        freshArabicWords = set(freshArabicFreqCounter)
 
         # STAGE 3: Romanization & Homonym Mapping ------------------------------
         # Different Arabic words can resolve to the exact same Romanized string.
@@ -555,10 +603,16 @@ class RomanAlfaz:
             for arWord, freq in rm2arMapping[encRomanWord].items():
                 freshReverseMapping[encRomanWord].add((arWord, freq))
 
+        # Populate the arabic-script segmentation engine with the same aggregated
+        # frequencies, so wordSegmentation ranks segments by word usage counts.
+        for arabicWord, combinedFreq in freshArabicFreqCounter.items():
+            freshArabicSymSpell.create_dictionary_entry(arabicWord, combinedFreq)
+
         # STAGE 5: Commit the Fresh Engines Atomically ---------------------------
         # Only reached when the full build succeeded, so a failed build
         # (e.g., an unmapped character) leaves the previous engine state intact.
         self.symSpell = freshSymSpell
+        self.arabicSymSpell = freshArabicSymSpell
         self.reverseMapping = freshReverseMapping
         self.arabicWords = freshArabicWords
         self.minRomanWordLength = freshMinRomanWordLength
@@ -799,6 +853,68 @@ class RomanAlfaz:
         # Compare normalized forms: folds positional variants, tatweel, and
         # removable diacritics so surface-spelling differences still match.
         return normalize(arabicWord) in self.arabicWords
+
+    # **************************************************************************
+    def wordSegmentation(self, phrase: str, distance: int = 0) -> Segmentation:
+        """
+        Segments run-together arabic-script Urdu text into dictionary words.
+
+        Inserts the missing word boundaries in an arabic-script phrase against
+        the arabic-script lookup index built by :py:meth:`recompileLookup`, so
+        segmentation stays in sync with every attached Vocabulary. Existing
+        spaces are preserved and considered for the optimum segmentation; text
+        with no dictionary coverage is split at heuristic boundaries.
+
+        The phrase is normalized with :py:func:`romanalfaz.urduspell.normalize`
+        before segmentation, so positional variants, tatweel, and removable
+        diacritics fold to the dictionary's normalized keys; that normalization
+        also strips punctuation, digits, and marks from the result.
+
+        Args:
+            phrase (str): The arabic-script text to segment.
+            distance (int): Maximum edit distance for correcting each segment
+                (default is 0, segmentation only; 1 or 2 also corrects
+                misspelled segments). The segmented output preserves the
+                original spelling; corrections are reported in the returned
+                segmentation's ``corrected`` field.
+
+        Returns:
+            Segmentation: ``segmented`` (the input words separated by spaces,
+            original spelling preserved), ``corrected`` (the same segmentation
+            with spelling corrections), and ``distance`` (total edit distance,
+            counting the inserted spaces). An empty phrase (or one that
+            normalizes to empty), or an engine with no arabic-script words,
+            yields a blank segmentation. symspellpy's upstream log-probability
+            metric is not surfaced.
+
+        Raises:
+            AssertionError: If `phrase` is not a string, or `distance` is
+                outside the valid range [0, 2].
+
+        Example:
+            >>> from romanalfaz import RomanAlfaz
+            >>> from romanalfaz.engine import Vocabulary
+            >>> ra = RomanAlfaz(vocabularies=[Vocabulary({"میں": 3, "نے": 2, "کھایا": 1})])
+            >>> ra.wordSegmentation("میںنےکھایا").segmented
+            'میں نے کھایا'
+        """
+        assert isinstance(phrase, str)
+        assert 0 <= distance <= 2
+
+        # An engine with no arabic-script words cannot segment anything: the
+        # upstream word_segmentation would raise StopIteration on an empty
+        # dictionary, so report the blank segmentation instead.
+        if not self.arabicSymSpell.words:
+            return Segmentation()
+
+        composition = self.arabicSymSpell.word_segmentation(
+            normalize(phrase), max_edit_distance=distance
+        )
+        return Segmentation(
+            composition.segmented_string,
+            composition.corrected_string,
+            composition.distance_sum,
+        )
 
 
 # ******************************************************************************

@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Added
+- `RomanAlfaz.wordSegmentation()`: segments run-together arabic-script Urdu
+  text into dictionary words, exposing symspellpy's `word_segmentation`
+  against a new arabic-script lookup index keyed by normalized words. The
+  index is rebuilt atomically on every `recompileLookup`, so it stays in sync
+  with all attached vocabularies. Returns a `Segmentation` NamedTuple
+  (`segmented`, `corrected`, `distance`); the `distance` argument (default 0)
+  enables spelling correction of segments. Input is normalized with
+  `urduspell.normalize` before segmentation, and an empty engine or phrase
+  yields a blank `Segmentation`
+
 ## [0.2.0a1] - 2026-11-15
 
 ### Changed

@@ -7,7 +7,7 @@ from unittest.mock import mock_open, patch
 
 import pytest
 
-from romanalfaz.engine import RomanAlfaz, Suggestion, Vocabulary
+from romanalfaz.engine import RomanAlfaz, Segmentation, Suggestion, Vocabulary
 
 
 # ******************************************************************************
@@ -554,6 +554,93 @@ class TestRomanAlfaz:
         ra.removeVocabulary(v1)
 
         assert ra.hasWord("کتاب") is False
+
+    def testWordSegmentationSplitsRunTogetherWords(self):
+        """Verify run-together arabic-script text is split into dictionary words."""
+        ra = RomanAlfaz([Vocabulary({"میں": 3, "نے": 2, "کھایا": 1})])
+
+        seg = ra.wordSegmentation("میںنےکھایا")
+
+        assert seg.segmented == "میں نے کھایا"
+        assert seg.distance == 2  # the two inserted spaces
+
+    def testWordSegmentationPreservesExistingSpaces(self):
+        """Verify existing spaces are kept, and whitespace runs are collapsed."""
+        ra = RomanAlfaz([Vocabulary({"میں": 3, "نے": 2})])
+
+        assert ra.wordSegmentation("میں نے").segmented == "میں نے"
+        assert ra.wordSegmentation("میں نے").distance == 0
+        # The double space collapses during normalization before segmentation
+        assert ra.wordSegmentation("میں  نے").distance == 0
+
+    def testWordSegmentationNormalizesInputBeforeSegmenting(self):
+        """Verify diacritics and tatweel fold away before segmentation, so surface
+        variants of dictionary words still segment."""
+        ra = RomanAlfaz([Vocabulary({"میں": 3, "نے": 2})])
+
+        # Kasra on the mim and a tatweel are stripped by normalization
+        assert ra.wordSegmentation("مِیںنے").segmented == "میں نے"
+        assert ra.wordSegmentation("مـیںنے").segmented == "میں نے"
+
+    def testWordSegmentationDistanceZeroLeavesMisspellingsUncorrected(self):
+        """Verify distance=0 segments without correcting a misspelled word."""
+        ra = RomanAlfaz([Vocabulary({"کتاب": 10})])
+
+        seg = ra.wordSegmentation("کتب", distance=0)
+
+        assert seg.segmented == "کتب"
+        assert seg.corrected == "کتب"
+
+    def testWordSegmentationDistanceOneCorrectsMisspellings(self):
+        """Verify distance=1 reports corrections in corrected while
+        segmented preserves the original spelling."""
+        ra = RomanAlfaz([Vocabulary({"کتاب": 10})])
+
+        seg = ra.wordSegmentation("کتب", distance=1)
+
+        assert seg.corrected == "کتاب"
+        assert seg.segmented == "کتب"
+
+    def testWordSegmentationTracksVocabularyMutations(self):
+        """Verify the segmentation index is rebuilt with every vocabulary mutation."""
+        v = Vocabulary({"میں": 3})
+        ra = RomanAlfaz([v])
+
+        # "نے" is unknown yet: the boundary is still guessed, at higher cost
+        unknown = ra.wordSegmentation("میںنے")
+        v.add("نے", 2)
+        known = ra.wordSegmentation("میںنے")
+
+        assert known.segmented == "میں نے"
+        assert known.distance < unknown.distance
+
+    def testWordSegmentationEmptyEngineReturnsBlankSegmentation(self):
+        """Verify an engine with no vocabularies returns a blank segmentation
+        instead of failing (upstream raises StopIteration on an empty dictionary)."""
+        ra = RomanAlfaz(vocabularies=[])
+
+        assert ra.wordSegmentation("میںنے") == Segmentation()
+
+    def testWordSegmentationEmptyAndNormalizationEmptyPhrases(self):
+        """Verify empty input and input that normalizes to empty both return a
+        blank segmentation."""
+        ra = RomanAlfaz([Vocabulary({"میں": 3})])
+
+        assert ra.wordSegmentation("") == Segmentation()
+        assert ra.wordSegmentation("\u0640") == Segmentation()  # ARABIC TATWEEL only
+
+    def testRecompileFailureLeavesArabicSegmentationIndexIntact(self):
+        """A recompile that fails mid-build leaves the previously committed
+        segmentation index intact."""
+        v1 = Vocabulary({"میں": 3, "نے": 2})
+        ra = RomanAlfaz([v1])
+        assert ra.wordSegmentation("میںنے").distance == 1
+
+        bad = Vocabulary({"abc": 1})  # Latin chars are outside the Arabic->Roman map
+        with pytest.raises(AssertionError):
+            ra.addVocabulary(bad)
+
+        assert ra.wordSegmentation("میںنے").distance == 1
 
     def testRomanWordLengthStatsForKnownVocabulary(self):
         """Verify min/max roman word length are computed correctly for a known vocabulary."""

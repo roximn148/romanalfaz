@@ -64,6 +64,14 @@ Word-Level Inputs
 *single words only*. It is your responsibility to tokenize sentences or
 larger paragraphs into individual words before passing them to the function.
 
+Word Segmentation
+-----------------
+:py:meth:`~romanalfaz.engine.RomanAlfaz.wordSegmentation` inserts the missing
+spaces in run-together arabic-script Urdu text, splitting it into the words
+the dictionary knows. The phrase is normalized first, existing spaces are
+preserved, and the ``distance`` argument (default 0) enables spelling
+correction of segments.
+
 Outputs and Edit Distance
 -------------------------
 The :py:meth:`~romanalfaz.engine.RomanAlfaz.suggest` function always returns

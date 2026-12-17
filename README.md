@@ -113,6 +113,24 @@ The `distance` parameter determines the maximum search depth. The function
 will always include the lowest tiers as well and return results across
 all matching levels up to your configured limit.
 
+### Word Segmentation (Arabic Script)
+
+`RomanAlfaz.wordSegmentation()` inserts the missing spaces in run-together
+arabic-script Urdu text, splitting it into the words the dictionary knows:
+
+```python
+>>> ra = RomanAlfaz()
+
+>>> ra.wordSegmentation('میںنےکھایا').segmented
+'میں نے کھایا'
+```
+
+The phrase is normalized before segmentation, so positional variants, tatweel,
+and removable diacritics fold to dictionary keys, and existing spaces are
+preserved. The `distance` argument (default 0) enables spelling correction of
+segments; corrections are reported in the returned segmentation's `corrected`
+field.
+
 ### Interactive Examples
 
 You can test the core functions interactively inside a Python shell. Open your terminal, run `python`, and follow the examples below:
