@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [0.2.0a2] - 2026-12-17
+
 ### Added
 - `RomanAlfaz.wordSegmentation()`: segments run-together arabic-script Urdu
   text into dictionary words, exposing symspellpy's `word_segmentation`
