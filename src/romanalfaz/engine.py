@@ -859,6 +859,13 @@ class RomanAlfaz:
                 # Sort by frequency descending, breaking ties by arabic script so the
                 # order cannot depend on the set-iteration order of the homonym
                 # expansion above, which follows PYTHONHASHSEED.
+                #
+                # NOTE (probable future enhancement): the arabic tiebreak sorts by
+                # Unicode code point, not Urdu alphabetical order. Extended letters
+                # پ ٹ چ ڈ ڑ ک گ ... sit above the base letters in code point but
+                # interleave with them alphabetically. Harmless here, since the key is
+                # only a determinism anchor, but if tied suggestions must read
+                # alphabetically, use a rank-map collation (letter -> index) instead.
                 tierSuggestions = sorted(
                     tierSuggestions, key=lambda item: (-item.frequency, item.arabic)
                 )
