@@ -353,26 +353,26 @@ class TestRomanAlfaz:
         """Verify that RomanAlfaz loads the default dictionary if input is omitted."""
         ra = RomanAlfaz(vocabularies=None)
         assert len(ra.vocabularies) == 1
-        assert "KY" in ra.symSpell.words
-        assert ra.symSpell.words["KE"] == 743949
+        assert "KY" in ra.romanUrduSymSpell.words
+        assert ra.romanUrduSymSpell.words["KE"] == 743949
 
     def testEmptyVocabulariesListYieldsEmptyEngine(self):
         """Verify that an explicit empty list yields an engine with no vocabularies."""
         ra = RomanAlfaz(vocabularies=[])
         assert len(ra.vocabularies) == 0
-        assert len(ra.symSpell.words) == 0
+        assert len(ra.romanUrduSymSpell.words) == 0
         assert ra.hasWord("کتاب") is False
 
     def testDefaultConstructionRecompilesExactlyOnce(self):
         """The default wordlist path compiles the lookup index exactly once."""
         calls = []
-        original = RomanAlfaz.recompileLookup
+        original = RomanAlfaz._recompileLookup
 
         def counting(self):
             calls.append(1)
             return original(self)
 
-        with patch.object(RomanAlfaz, "recompileLookup", counting):
+        with patch.object(RomanAlfaz, "_recompileLookup", counting):
             RomanAlfaz()
         assert calls == [1]
 
@@ -386,8 +386,8 @@ class TestRomanAlfaz:
         from symspellpy.editdistance import DamerauOsaFast, EditDistance
 
         ra = RomanAlfaz()
-        assert isinstance(ra.symSpell.distance_comparer, EditDistance)
-        assert isinstance(ra.symSpell.distance_comparer._distance_comparer, DamerauOsaFast)
+        assert isinstance(ra.romanUrduSymSpell.distance_comparer, EditDistance)
+        assert isinstance(ra.romanUrduSymSpell.distance_comparer._distance_comparer, DamerauOsaFast)
         # Exercise a lookup so the lazy editdistpy import runs.
         assert ra.getBestMatch("kitab").arabic == "کتاب"
 
@@ -399,8 +399,8 @@ class TestRomanAlfaz:
         ra = RomanAlfaz([v1])
 
         # Assert initial states
-        assert ra.symSpell.words["DNYA"] == 10
-        assert "ZRORT" not in ra.symSpell.words
+        assert ra.romanUrduSymSpell.words["DNYA"] == 10
+        assert "ZRORT" not in ra.romanUrduSymSpell.words
 
         # Dynamically inject second vocabulary
         ra.addVocabulary(v2)
@@ -408,9 +408,9 @@ class TestRomanAlfaz:
         # Ensure dynamic compilation combined fields and solved word
         # collisions by summing frequencies
         assert len(ra.vocabularies) == 2
-        assert ra.symSpell.words["DNYA"] == 15  # 10 + 5
-        assert ra.symSpell.words["WZYR"] == 5
-        assert ra.symSpell.words["ZRORT"] == 2
+        assert ra.romanUrduSymSpell.words["DNYA"] == 15  # 10 + 5
+        assert ra.romanUrduSymSpell.words["WZYR"] == 5
+        assert ra.romanUrduSymSpell.words["ZRORT"] == 2
 
     def testRecompileAssertionNamesUnmappedWord(self):
         """The recompile unmapped-character assertion names the offending word."""
@@ -428,7 +428,7 @@ class TestRomanAlfaz:
             ra.addVocabulary(bad)
         # The failed build must not clobber the previously consistent engine
         assert ra.hasWord("کتاب") is True
-        assert ra.symSpell.words["KTAB"] == 10
+        assert ra.romanUrduSymSpell.words["KTAB"] == 10
         assert ra.getBestMatch("kitab") is not None
 
     def testRemoveVocabularyDetachesDuplicateCallbackEntries(self):
@@ -436,9 +436,9 @@ class TestRomanAlfaz:
         v = Vocabulary({"کتاب": 5})
         ra = RomanAlfaz([v])
         # Simulate a manual double attach through the public seam
-        v.onChangeCallbacks.append(ra.recompileLookup)
+        v.onChangeCallbacks.append(ra._recompileLookup)
         ra.removeVocabulary(v)
-        assert ra.recompileLookup not in v.onChangeCallbacks
+        assert ra._recompileLookup not in v.onChangeCallbacks
 
     def testRemoveVocabularyPurgesAndRecalculates(self):
         """Verify that removing a vocabulary drops its frequency weights immediately."""
@@ -446,13 +446,13 @@ class TestRomanAlfaz:
         v2 = Vocabulary({"دنیا": 5})
 
         ra = RomanAlfaz([v1, v2])
-        assert ra.symSpell.words["DNYA"] == 15
+        assert ra.romanUrduSymSpell.words["DNYA"] == 15
 
         # Remove the second vocabulary
         ra.removeVocabulary(v2)
 
         assert len(ra.vocabularies) == 1
-        assert ra.symSpell.words["DNYA"] == 10  # Reduced back down to v1's total
+        assert ra.romanUrduSymSpell.words["DNYA"] == 10  # Reduced back down to v1's total
         assert "v2" not in ra.vocabularies
 
     def testVocabularyMutationsTriggerObserverUpdates(self):
@@ -460,23 +460,23 @@ class TestRomanAlfaz:
         v1 = Vocabulary({"کتاب": 10})
         ra = RomanAlfaz([v1])
 
-        assert ra.symSpell.words["KTAB"] == 10
+        assert ra.romanUrduSymSpell.words["KTAB"] == 10
 
         # 1. Test Dynamic Addition
         v1.add("کتاب", count=5)  # Increase frequency
-        assert ra.symSpell.words["KTAB"] == 15
+        assert ra.romanUrduSymSpell.words["KTAB"] == 15
 
         v1.add("دنیا", count=3)   # Fresh item insertion
-        assert ra.symSpell.words["DNYA"] == 3
+        assert ra.romanUrduSymSpell.words["DNYA"] == 3
 
         # 2. Test Dynamic Replacement
         v1.replace("کتاب", "کلام")
-        assert "KTAB" not in ra.symSpell.words
-        assert ra.symSpell.words["KLAM"] == 15
+        assert "KTAB" not in ra.romanUrduSymSpell.words
+        assert ra.romanUrduSymSpell.words["KLAM"] == 15
 
         # 3. Test Dynamic Removal
         v1.remove("کلام")
-        assert "KLAM" not in ra.symSpell.words
+        assert "KLAM" not in ra.romanUrduSymSpell.words
 
 
     def testHomonymCollisionMergingInReverseMapping(self):
@@ -489,10 +489,10 @@ class TestRomanAlfaz:
         ra = RomanAlfaz([v1, v2])
 
         # Core engine gets the global cumulative weight across both strings (10 + 20 + 5)
-        assert ra.symSpell.words["KRON"] == 35
+        assert ra.romanUrduSymSpell.words["KRON"] == 35
 
         # Reverse matrix splits them up into descriptive keys with summed internal counts
-        reverseSet = ra.reverseMapping["KRON"]
+        reverseSet = ra._reverseMapping["KRON"]
         assert ("کرون", 15) in reverseSet
         assert ("کروں", 20) in reverseSet
 

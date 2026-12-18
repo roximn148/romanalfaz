@@ -468,7 +468,7 @@ for processing, effectively filtering out visual representations.
 #
 # Both registries are authoring-time and verification artifacts, parked in
 # this module rather than the test suite and never consulted at runtime
-# (normalizeUrduChars applies only LIGATURE_TRANSLATION_TABLE). This module
+# (normalizeUrduChars applies only _LIGATURE_TRANSLATION_TABLE). This module
 # is the public API reference the docs are built from, so the coverage
 # decisions belong next to the table a maintainer reads when extending it
 # (e.g. for a future Unicode release), in the explicit commented-table style
@@ -1117,7 +1117,7 @@ empty string (57 honorific/phrase entries). Mark-bearing decompositions keep
 their combining marks and drop their U+0020/U+0640.
 """
 
-LIGATURE_TRANSLATION_TABLE: dict[int, str] = {
+_LIGATURE_TRANSLATION_TABLE: dict[int, str] = {
     ord(ligature): replacement for ligature, replacement in LIGATURE_MAP.items()
 }
 """
@@ -1334,8 +1334,8 @@ def normalizeUrduChars(text: str) -> str:
     # are deleted, and mark-bearing ligatures keep their combining marks
     # (their U+0020/U+0640 are dropped) so removeMarks strips them downstream.
     # str.translate indexes by ordinal, so the character-keyed structure is
-    # applied through its integer-keyed view LIGATURE_TRANSLATION_TABLE.
-    text = text.translate(LIGATURE_TRANSLATION_TABLE)
+    # applied through its integer-keyed view _LIGATURE_TRANSLATION_TABLE.
+    text = text.translate(_LIGATURE_TRANSLATION_TABLE)
 
     # Step 2: Handle 1-to-1 Character Variants using map()
     # URDU_VARIANT_REVERSAL_MAP maps specific Unicode code points (like initial/medial forms)

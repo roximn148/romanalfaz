@@ -14,8 +14,7 @@ A vocabulary file supplies the arabic-script words and their frequencies.
 :py:class:`~romanalfaz.engine.RomanAlfaz` reads each stored word, encodes it for
 SymSpell, and returns the stored spelling in its results.
 
-The engine normalizes a word as it builds the index. During
-:py:meth:`~romanalfaz.engine.RomanAlfaz.recompileLookup`,
+The engine normalizes a word as it builds the index. During that rebuild,
 :py:func:`~romanalfaz.algorithm.tafseerUrduAr2Rm` runs the urdu-spell
 normalization pipeline and then the Tafseer encoding rules. That produces the
 roman key SymSpell stores. The engine keeps the word as written in the file and
@@ -26,8 +25,7 @@ clean or rewrite them, and it does not choose a canonical spelling;
 normalization supplies the lookup key, and the engine returns the stored word.
 The engine fences malformed entries it cannot index:
 :py:meth:`~romanalfaz.engine.Vocabulary.add` rejects a word whose normalized
-form is empty, and
-:py:meth:`~romanalfaz.engine.RomanAlfaz.recompileLookup` raises an
+form is empty, and the engine's index rebuild raises an
 ``AssertionError`` when a word contains characters outside the Arabic-to-Roman
 map. The fence stops malformed data. Repair stays your job.
 

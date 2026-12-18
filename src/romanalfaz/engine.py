@@ -25,7 +25,7 @@ from .urduspell import normalize
 
 
 # ******************************************************************************
-def getDefaultWordsFilename() -> str:
+def _getDefaultWordsFilename() -> str:
     """Resolves the absolute path to the bundled 'UrduWords5k.sym' file."""
 
     # Construct the relative path to the words file, assuming it resides
@@ -43,7 +43,7 @@ class Vocabulary:
     Mutation observation: every actual mutation fires change notifications
     to the callbacks registered in ``onChangeCallbacks``, the observer
     registration seam. ``RomanAlfaz`` uses it to attach and detach its own
-    ``recompileLookup`` observer; attach each observer at most once, since
+    ``_recompileLookup`` observer; attach each observer at most once, since
     duplicate entries fire duplicate notifications.
     """
 
@@ -318,7 +318,7 @@ class Suggestion(NamedTuple):
 
 
 # ******************************************************************************
-def insertMissingSpaces(phrase: str, segments: list[str]) -> str | None:
+def _insertMissingSpaces(phrase: str, segments: list[str]) -> str | None:
     """Reinserts the word boundaries found by the segmentation index into the
     original arabic-script text, leaving every other codepoint untouched.
 
@@ -340,9 +340,9 @@ def insertMissingSpaces(phrase: str, segments: list[str]) -> str | None:
         not already sit on whitespace, or ``None`` when no space needed inserting.
 
     Example:
-        >>> insertMissingSpaces("میںنے", ["میں", "نے"])
+        >>> _insertMissingSpaces("میںنے", ["میں", "نے"])
         'میں نے'
-        >>> insertMissingSpaces("میں  نے", ["میں", "نے"]) is None
+        >>> _insertMissingSpaces("میں  نے", ["میں", "نے"]) is None
         True
     """
     assert isinstance(phrase, str)
@@ -417,31 +417,25 @@ class RomanAlfaz:
     recompiles its internal lookup indices to guarantee a live, accurate system state.
 
     Attributes:
-        symSpell (SymSpell): The underlying SymSpell engine instance used to perform
-            efficient, high-performance edit-distance lookups and spelling corrections.
-        arabicSymSpell (SymSpell): A second SymSpell engine keyed by the normalized
+        romanUrduSymSpell (SymSpell): The underlying SymSpell engine instance used to
+            perform efficient, high-performance edit-distance lookups and spelling
+            corrections.
+        arabicUrduSymSpell (SymSpell): A second SymSpell engine keyed by the normalized
             arabic-script words of the aggregate vocabulary, backing wordSegmentation.
-            Rebuilt from the aggregate vocabulary on every recompileLookup, so it
-            stays in sync with all attached vocabularies.
-        reverseMapping (defaultdict[str, set[tuple[str, int]]]): A lookup table mapping
-            encoded Roman words to a set of their original native script Arabic variants
-            along with their aggregate frequencies. Used to resolve homonyms during queries.
-        arabicWords (set[str]): The normalized arabic-script forms of every dictionary
-            word, for O(1) existence checks in hasWord. Rebuilt from the aggregate
-            vocabulary on every recompileLookup, so it stays in sync with all attached
-            vocabularies. Deliberately mirrors arabicSymSpell's dictionary keys: the
-            existence contract is independent of the segmentation index's
-            configuration, so identical keys are kept in two structures on purpose.
+            Rebuilt from the aggregate vocabulary on every internal index rebuild, so
+            it stays in sync with all attached vocabularies.
         minRomanWordLength (int | None): The minimum length, in characters, of the
             encoded roman words in the aggregate dictionary. None when the dictionary
-            is empty. Recomputed from the aggregate vocabulary on every recompileLookup,
-            so it stays in sync with all attached vocabularies.
+            is empty. Recomputed from the aggregate vocabulary on every internal index
+            rebuild, so it stays in sync with all attached vocabularies.
         maxRomanWordLength (int | None): The maximum length, in characters, of the
             encoded roman words in the aggregate dictionary. None when the dictionary
-            is empty. Recomputed from the aggregate vocabulary on every recompileLookup,
-            so it stays in sync with all attached vocabularies.
-        vocabularies (list[Vocabulary]): A collection holding references to all
-            currently attached and monitored Vocabulary instances active in the system.
+            is empty. Recomputed from the aggregate vocabulary on every internal index
+            rebuild, so it stays in sync with all attached vocabularies.
+        vocabularies (tuple[Vocabulary, ...]): A read-only view holding references to
+            all currently attached and monitored Vocabulary instances active in the
+            system. Attach or detach vocabularies with addVocabulary and
+            removeVocabulary.
     """
 
     def __init__(self, vocabularies: list[Vocabulary] | None = None):
@@ -459,12 +453,15 @@ class RomanAlfaz:
                 empty list yields an engine with no vocabularies.
         """
         # Initialize the underlying SymSpell engine used for edit-distance algorithms.
-        self.symSpell = SymSpell(distance_comparer=EditDistance(DistanceAlgorithm.DAMERAU_OSA_FAST))
+        self.romanUrduSymSpell = SymSpell(
+            distance_comparer=EditDistance(DistanceAlgorithm.DAMERAU_OSA_FAST)
+        )
 
         # Initialize the second SymSpell engine, keyed by the normalized
         # arabic-script words of the aggregate vocabulary, which backs
-        # wordSegmentation. recompileLookup rebuilds it alongside self.symSpell.
-        self.arabicSymSpell = SymSpell(
+        # wordSegmentation. _recompileLookup rebuilds it alongside
+        # self.romanUrduSymSpell.
+        self.arabicUrduSymSpell = SymSpell(
             distance_comparer=EditDistance(DistanceAlgorithm.DAMERAU_OSA_FAST)
         )
 
@@ -476,25 +473,28 @@ class RomanAlfaz:
         # when you try to access it or add to it. This allows
         # multiple (ArabicWord, Frequency) tuples to be stored under
         # a single Roman word key without overwriting each other.
-        self.reverseMapping: defaultdict = defaultdict(set)
+        # Internal to the index rebuild and the suggest() homonym resolution.
+        self._reverseMapping: defaultdict = defaultdict(set)
 
         # Holds the normalized arabic-script forms of every dictionary word for
         # O(1) existence checks in hasWord. Rebuilt from the aggregate vocabulary
-        # on every recompileLookup, so it stays in sync with all attached vocabularies.
-        # Deliberately mirrors arabicSymSpell's keys as an independent existence
-        # check; see the STAGE 2b note in recompileLookup.
-        self.arabicWords: set[str] = set()
+        # on every index rebuild, so it stays in sync with all attached vocabularies.
+        # Deliberately mirrors arabicUrduSymSpell's keys as an independent existence
+        # check; see the STAGE 2b note in _recompileLookup.
+        self._arabicWords: set[str] = set()
 
         # Holds the minimum and maximum length (in characters) of the encoded
         # roman words in the aggregate dictionary. None when the dictionary is
         # empty (no vocabularies attached yet). Recomputed from the aggregate
-        # vocabulary on every recompileLookup, so it stays in sync with all
+        # vocabulary on every index rebuild, so it stays in sync with all
         # attached vocabularies.
         self.minRomanWordLength: int | None = None
         self.maxRomanWordLength: int | None = None
 
-        # Holds references to all monitored Vocabulary instances active in the system.
-        self.vocabularies: list[Vocabulary] = []
+        # Holds references to all monitored Vocabulary instances active in the
+        # system. Private mutable storage; the public vocabularies property
+        # exposes it as a read-only tuple.
+        self._vocabularies: list[Vocabulary] = []
 
         # Process and link incoming starter vocabularies if they are provided.
         # An explicit empty list is distinct from None: it yields an engine
@@ -508,13 +508,36 @@ class RomanAlfaz:
             # Fallback behavior when no specific vocabularies are passed:
             # attempt to resolve and initialize using the default wordlist source.
             # addVocabulary triggers the initial state compilation, so no
-            # separate baseline recompile is needed here.
+            # separate baseline rebuild is needed here.
             try:
-                vocab = Vocabulary.load(getDefaultWordsFilename())
+                vocab = Vocabulary.load(_getDefaultWordsFilename())
             except (OSError, ValueError) as e:
                 raise DictionaryNotFoundError(e) from e
             else:
                 self.addVocabulary(vocab)
+
+    # **************************************************************************
+    @property
+    def vocabularies(self) -> tuple[Vocabulary, ...]:
+        """The currently attached vocabularies, as a read-only tuple.
+
+        Returns:
+            tuple[Vocabulary, ...]: References to every Vocabulary instance
+            currently attached to and monitored by this engine, in attachment
+            order. Attach or detach vocabularies with :py:meth:`addVocabulary`
+            and :py:meth:`removeVocabulary`; the returned tuple cannot be
+            mutated.
+
+        Example:
+            >>> from romanalfaz import RomanAlfaz
+            >>> from romanalfaz.engine import Vocabulary
+            >>> ra = RomanAlfaz(vocabularies=[Vocabulary({"کتاب": 10})])
+            >>> len(ra.vocabularies)
+            1
+            >>> isinstance(ra.vocabularies, tuple)
+            True
+        """
+        return tuple(self._vocabularies)
 
     # **************************************************************************
     def addVocabulary(self, vocab: Vocabulary) -> None:
@@ -530,21 +553,21 @@ class RomanAlfaz:
 
         Note:
             Every mutation on an attached Vocabulary triggers a full
-            recompileLookup, so adding words one by one to an attached
-            Vocabulary costs a recompile per word (O(N^2) for N words).
+            index rebuild, so adding words one by one to an attached
+            Vocabulary costs a rebuild per word (O(N^2) for N words).
             Populate the Vocabulary before attaching it: a standalone
-            Vocabulary built in bulk costs a single recompile. The engine
+            Vocabulary built in bulk costs a single rebuild. The engine
             handles infrequent single additions without issue.
         """
         # Guard clause: Prevent duplicate registrations which would cause
         # identical data to be counted twice during aggregation.
-        if vocab not in self.vocabularies:
-            self.vocabularies.append(vocab)
+        if vocab not in self._vocabularies:
+            self._vocabularies.append(vocab)
             # Register the internal recompile method as a change listener callback.
             # When the vocabulary changes, it calls this function automatically.
-            vocab.onChangeCallbacks.append(self.recompileLookup)
+            vocab.onChangeCallbacks.append(self._recompileLookup)
             # Instantly rebuild the engines to reflect the newly injected dataset.
-            self.recompileLookup()
+            self._recompileLookup()
 
     # **************************************************************************
     def removeVocabulary(self, vocab: Vocabulary) -> None:
@@ -559,20 +582,20 @@ class RomanAlfaz:
         """
         # Guard clause: Ensure the vocabulary is currently tracked before
         # attempting to remove it to avoid unexpected value errors.
-        if vocab in self.vocabularies:
-            self.vocabularies.remove(vocab)
+        if vocab in self._vocabularies:
+            self._vocabularies.remove(vocab)
             # Detach the callback function to prevent ghost notifications
             # and allow proper garbage collection of the vocabulary object.
             # Remove every occurrence, since duplicate manual entries would
-            # each fire a recompile per mutation.
-            while self.recompileLookup in vocab.onChangeCallbacks:
-                vocab.onChangeCallbacks.remove(self.recompileLookup)
+            # each fire a rebuild per mutation.
+            while self._recompileLookup in vocab.onChangeCallbacks:
+                vocab.onChangeCallbacks.remove(self._recompileLookup)
             # Recompile immediately to completely purge the unlinked
             # vocabulary's words from the system.
-            self.recompileLookup()
+            self._recompileLookup()
 
     # **************************************************************************
-    def recompileLookup(self) -> None:
+    def _recompileLookup(self) -> None:
         """
         Recompiles the unified lookup indices from all attached Vocabularies.
 
@@ -613,7 +636,7 @@ class RomanAlfaz:
         # Multiple dictionaries might contain the exact same Arabic word.
         # Using Counter.update() merges them, automatically summing up their counts.
         aggregateCounter: Counter[str] = Counter()
-        for vocab in self.vocabularies:
+        for vocab in self._vocabularies:
             aggregateCounter.update(vocab.counter)
 
         # STAGE 2b: Index arabic-script words for direct existence checks --------
@@ -678,15 +701,15 @@ class RomanAlfaz:
         # STAGE 5: Commit the Fresh Engines Atomically ---------------------------
         # Only reached when the full build succeeded, so a failed build
         # (e.g., an unmapped character) leaves the previous engine state intact.
-        self.symSpell = freshSymSpell
-        self.arabicSymSpell = freshArabicSymSpell
-        self.reverseMapping = freshReverseMapping
-        self.arabicWords = freshArabicWords
+        self.romanUrduSymSpell = freshSymSpell
+        self.arabicUrduSymSpell = freshArabicSymSpell
+        self._reverseMapping = freshReverseMapping
+        self._arabicWords = freshArabicWords
         self.minRomanWordLength = freshMinRomanWordLength
         self.maxRomanWordLength = freshMaxRomanWordLength
 
     # **************************************************************************
-    def dictLookup(
+    def _dictLookup(
         self, encRomanWord: str, *, distance: int
     ) -> tuple[list[SuggestItem], list[SuggestItem], list[SuggestItem]]:
         """
@@ -712,7 +735,7 @@ class RomanAlfaz:
         assert 0 <= distance <= 2
 
         # Query SymSpell with specified edit distance constraints
-        suggestions = self.symSpell.lookup(
+        suggestions = self.romanUrduSymSpell.lookup(
             encRomanWord,
             Verbosity.CLOSEST,
             max_edit_distance=distance,
@@ -791,7 +814,7 @@ class RomanAlfaz:
             then flatten them into a single list and remove any duplicates.
 
             Args:
-                suggestions (list[tuple]): List of tuples from `dictLookup` results.
+                suggestions (list[tuple]): List of tuples from `_dictLookup` results.
                 tier (int): The edit distance tier (0, 1, or 2) to process.
                 atmost (int, optional): Maximum number of unique suggestions to return.
                     If ``None``, returns all available unique matches for the tier.
@@ -812,7 +835,7 @@ class RomanAlfaz:
 
         # Perform lookup for each Arabic permutation of the input word
         suggestionsList = [
-            self.dictLookup(word, distance=distance) for word in encRomanWords
+            self._dictLookup(word, distance=distance) for word in encRomanWords
         ]
 
         # Process the three tiers
@@ -825,7 +848,7 @@ class RomanAlfaz:
                 tierSuggestions = [
                     Suggestion(wd, sg.term, fr)
                     for sg in tierSuggestions
-                    for (wd, fr) in self.reverseMapping.get(sg.term, set())
+                    for (wd, fr) in self._reverseMapping.get(sg.term, set())
                 ]
                 tierSuggestions = sorted(
                     tierSuggestions, key=lambda item: item.frequency, reverse=True
@@ -919,7 +942,7 @@ class RomanAlfaz:
 
         # Compare normalized forms: folds positional variants, tatweel, and
         # removable diacritics so surface-spelling differences still match.
-        return normalize(arabicWord) in self.arabicWords
+        return normalize(arabicWord) in self._arabicWords
 
     # **************************************************************************
     def wordSegmentation(self, phrase: str, maxSegmentLength: int | None = None) -> str | None:
@@ -927,7 +950,7 @@ class RomanAlfaz:
         Segments run-together arabic-script Urdu text into dictionary words.
 
         Inserts the missing word boundaries in an arabic-script phrase against
-        the arabic-script lookup index built by :py:meth:`recompileLookup`, so
+        the arabic-script lookup index built during the internal index rebuild, so
         segmentation stays in sync with every attached Vocabulary. Existing
         spaces are preserved and considered for the optimum segmentation; text
         with no dictionary coverage is split at heuristic boundaries.
@@ -982,24 +1005,24 @@ class RomanAlfaz:
         # An engine with no arabic-script words cannot segment anything: the
         # upstream word_segmentation would raise StopIteration on an empty
         # dictionary, so report no segmentation instead.
-        if not self.arabicSymSpell.words:
+        if not self.arabicUrduSymSpell.words:
             return None
 
         # The index is keyed on normalized words, so the phrase is normalized to
-        # find the boundaries; insertMissingSpaces then maps those boundaries back
+        # find the boundaries; _insertMissingSpaces then maps those boundaries back
         # onto the original text. A None ceiling is symspell's own default, which
         # takes the bound from the dictionary's longest word.
         normalizedPhrase = normalize(phrase)
         if not normalizedPhrase:
             return None
 
-        composition = self.arabicSymSpell.word_segmentation(
+        composition = self.arabicUrduSymSpell.word_segmentation(
             normalizedPhrase,
             max_edit_distance=0,
             max_segmentation_word_length=maxSegmentLength,
         )
         segments = composition.segmented_string.split(" ")
-        return insertMissingSpaces(phrase, [segment for segment in segments if segment])
+        return _insertMissingSpaces(phrase, [segment for segment in segments if segment])
 
 
 # ******************************************************************************

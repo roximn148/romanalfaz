@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - `maxSegmentLength` argument on `RomanAlfaz.wordSegmentation()`: overrides the
   segmentation window, which defaults to the longest arabic word in the
   aggregate dictionary. Must be positive when given
+- An explicit public/private boundary for the package. `romanalfaz.__all__` now
+  declares the whole package interface, and `AGENTS.md` records the rule: new
+  names start private and are promoted only with a documented reason
 
 ### Changed
 - `RomanAlfaz.wordSegmentation()` now returns the input text with only the
@@ -18,11 +21,29 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   variants, tatweel, diacritics, punctuation, digits, and existing spacing are
   preserved, because the phrase is normalized only to locate the boundaries.
   The return type is `str | None`, with `None` when no space needed inserting
+- The public interface is now declared explicitly rather than inferred from
+  naming. `romanalfaz.__all__` gained `Suggestion`, `Vocabulary`,
+  `RomanAlfazError`, and `MaxVowelRunExceededError`, which were user-facing but
+  absent from the package namespace
+- `RomanAlfaz.symSpell` is renamed `romanUrduSymSpell` and
+  `RomanAlfaz.arabicSymSpell` is renamed `arabicUrduSymSpell`, so each name
+  says which script pair its dictionary is keyed on
+- `RomanAlfaz.vocabularies` is read-only: it returns a `tuple[Vocabulary,
+  ...]` over the internal list. Attach or detach vocabularies with
+  `addVocabulary()` and `removeVocabulary()`
 
 ### Removed
 - `romanalfaz.engine.Segmentation`, and the `distance` argument with the
   `corrected` and `distance` fields of the segmentation result. Spelling
   correction is no longer part of segmentation
+- `romanalfaz.engine.getDefaultWordsFilename()`,
+  `RomanAlfaz.recompileLookup()`, and `RomanAlfaz.dictLookup()` are private
+  (`_`-prefixed). They are engine internals with no user-facing role
+- `RomanAlfaz.reverseMapping` and `RomanAlfaz.arabicWords` are private
+  (`_`-prefixed) index state owned by the rebuild, and
+  `urduspell.LIGATURE_TRANSLATION_TABLE` is private (`_`-prefixed): it is the
+  integer-keyed view of `LIGATURE_MAP` that `str.translate` requires, carrying
+  no information the public table does not
 
 ## [0.2.0a2] - 2026-12-17
 

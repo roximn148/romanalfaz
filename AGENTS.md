@@ -40,7 +40,7 @@ The package exposes a single public entry point: the `RomanAlfaz` class.
 Follow the existing in-file conventions exactly; they are deliberate:
 
 - **License banner**: every source file starts with the MIT license comment banner. Keep it as the first lines of any new file.
-- **Naming**: camelCase for functions and methods (e.g. `recompileLookup`, `getBestMatch`) — this is the project style, not PEP 8. PascalCase for classes, `SCREAMING_SNAKE_CASE` for module constants.
+- **Naming**: camelCase for functions and methods (e.g. `addVocabulary`, `getBestMatch`) — this is the project style, not PEP 8. PascalCase for classes, `SCREAMING_SNAKE_CASE` for module constants.
 - **Docstrings**: Google style with `Args`, `Returns`, `Raises`, `Example` sections; user-facing functions include runnable `>>>` examples. New public functions follow the same shape.
 - **Section separators**: source files use full-width `# ***...` comment lines as section dividers. Preserve the pattern in new files.
 - **Assertions**: public/internal APIs use `assert isinstance(...)` / value-range asserts at entry, matching the existing style.
@@ -57,5 +57,6 @@ Follow the existing in-file conventions exactly; they are deliberate:
 ## Notes
 
 - `RomanAlfaz.suggest()` returns a 3-tuple of tiers (exact / 1-edit / 2-edit) of `Suggestion` NamedTuples; tier semantics are documented in `README.md` and `docs/`.
-- `Vocabulary` instances are observed by `RomanAlfaz` (observer pattern); mutations trigger `recompileLookup`. When touching `Vocabulary` or `RomanAlfaz` internals, keep the observer contract intact.
+- `Vocabulary` instances are observed by `RomanAlfaz` (observer pattern); mutations trigger `RomanAlfaz._recompileLookup`. When touching `Vocabulary` or `RomanAlfaz` internals, keep the observer contract intact.
+- The package defines its public surface explicitly: `romanalfaz/__init__.py`'s `__all__` lists the package interface, every submodule is public with its documented names, and everything else is `_`-prefixed private. Add new names to the private side by default; promote one to public only with a documented reason.
 - The docs are the public API reference; keep `docs/`, `README.md`, and this file in sync when behavior or signatures change.
