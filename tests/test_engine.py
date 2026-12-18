@@ -7,7 +7,7 @@ from unittest.mock import mock_open, patch
 
 import pytest
 
-from romanalfaz.engine import RomanAlfaz, Segmentation, Suggestion, Vocabulary
+from romanalfaz.engine import RomanAlfaz, Suggestion, Vocabulary
 
 
 # ******************************************************************************
@@ -559,88 +559,129 @@ class TestRomanAlfaz:
         """Verify run-together arabic-script text is split into dictionary words."""
         ra = RomanAlfaz([Vocabulary({"میں": 3, "نے": 2, "کھایا": 1})])
 
-        seg = ra.wordSegmentation("میںنےکھایا")
+        assert ra.wordSegmentation("میںنےکھایا") == "میں نے کھایا"
 
-        assert seg.segmented == "میں نے کھایا"
-        assert seg.distance == 2  # the two inserted spaces
-
-    def testWordSegmentationPreservesExistingSpaces(self):
-        """Verify existing spaces are kept, and whitespace runs are collapsed."""
+    def testWordSegmentationPreservesEveryInputCodepoint(self):
+        """Verify the result is the input plus spaces only: diacritics, tatweel,
+        punctuation, and digits survive untouched."""
         ra = RomanAlfaz([Vocabulary({"میں": 3, "نے": 2})])
 
-        assert ra.wordSegmentation("میں نے").segmented == "میں نے"
-        assert ra.wordSegmentation("میں نے").distance == 0
-        # The double space collapses during normalization before segmentation
-        assert ra.wordSegmentation("میں  نے").distance == 0
+        assert ra.wordSegmentation("مِیںنے") == "مِیں نے"
+        assert ra.wordSegmentation("مـیںنے") == "مـیں نے"
+        assert ra.wordSegmentation("میں،نے") == "میں، نے"
+        assert ra.wordSegmentation("میں1نے") == "میں1 نے"
 
-    def testWordSegmentationNormalizesInputBeforeSegmenting(self):
-        """Verify diacritics and tatweel fold away before segmentation, so surface
-        variants of dictionary words still segment."""
+    def testWordSegmentationResultIsInputPlusInsertedSpacesOnly(self):
+        """Verify the invariant: stripping the spaces from the result yields the
+        input exactly, so no codepoint is folded, dropped, or reordered."""
+        ra = RomanAlfaz([Vocabulary({"میں": 3, "نے": 2, "کھایا": 1})])
+
+        phrase = "مِیں،نےکھایا1"
+
+        assert ra.wordSegmentation(phrase).replace(" ", "") == phrase
+
+    def testWordSegmentationNeverInsertsBesideExistingWhitespace(self):
+        """Verify existing spaces are honored as boundaries, and a whitespace run
+        is preserved rather than collapsed."""
         ra = RomanAlfaz([Vocabulary({"میں": 3, "نے": 2})])
 
-        # Kasra on the mim and a tatweel are stripped by normalization
-        assert ra.wordSegmentation("مِیںنے").segmented == "میں نے"
-        assert ra.wordSegmentation("مـیںنے").segmented == "میں نے"
+        assert ra.wordSegmentation("میں  نے") is None
+        assert ra.wordSegmentation(" میں نے ") is None
 
-    def testWordSegmentationDistanceZeroLeavesMisspellingsUncorrected(self):
-        """Verify distance=0 segments without correcting a misspelled word."""
-        ra = RomanAlfaz([Vocabulary({"کتاب": 10})])
+    def testWordSegmentationNoneWhenNothingToInsert(self):
+        """Verify None means there is nothing to insert, so callers do not have
+        to compare the result against the input."""
+        ra = RomanAlfaz([Vocabulary({"میں": 3, "نے": 2})])
 
-        seg = ra.wordSegmentation("کتب", distance=0)
+        assert ra.wordSegmentation("میں") is None
+        assert ra.wordSegmentation("میں نے") is None
 
-        assert seg.segmented == "کتب"
-        assert seg.corrected == "کتب"
+    def testWordSegmentationEmptyEngineReturnsNone(self):
+        """Verify an engine with no vocabularies returns None instead of failing
+        (upstream raises StopIteration on an empty dictionary)."""
+        ra = RomanAlfaz(vocabularies=[])
 
-    def testWordSegmentationDistanceOneCorrectsMisspellings(self):
-        """Verify distance=1 reports corrections in corrected while
-        segmented preserves the original spelling."""
-        ra = RomanAlfaz([Vocabulary({"کتاب": 10})])
+        assert ra.wordSegmentation("میںنے") is None
 
-        seg = ra.wordSegmentation("کتب", distance=1)
+    def testWordSegmentationEmptyAndNormalizationEmptyPhrases(self):
+        """Verify empty input and input that normalizes to empty both return None."""
+        ra = RomanAlfaz([Vocabulary({"میں": 3})])
 
-        assert seg.corrected == "کتاب"
-        assert seg.segmented == "کتب"
+        assert ra.wordSegmentation("") is None
+        assert ra.wordSegmentation("\u0640") is None  # ARABIC TATWEEL only
 
     def testWordSegmentationTracksVocabularyMutations(self):
         """Verify the segmentation index is rebuilt with every vocabulary mutation."""
         v = Vocabulary({"میں": 3})
         ra = RomanAlfaz([v])
 
-        # "نے" is unknown yet: the boundary is still guessed, at higher cost
-        unknown = ra.wordSegmentation("میںنے")
-        v.add("نے", 2)
-        known = ra.wordSegmentation("میںنے")
+        # "کھایا" is unknown yet, so its tail is split at the longest known word
+        before = ra.wordSegmentation("میںنےکھایا")
+        v.add("کھایا", 1)
 
-        assert known.segmented == "میں نے"
-        assert known.distance < unknown.distance
+        after = ra.wordSegmentation("میںنےکھایا")
 
-    def testWordSegmentationEmptyEngineReturnsBlankSegmentation(self):
-        """Verify an engine with no vocabularies returns a blank segmentation
-        instead of failing (upstream raises StopIteration on an empty dictionary)."""
-        ra = RomanAlfaz(vocabularies=[])
+        assert before != after
+        assert after == "میں نے کھایا"
 
-        assert ra.wordSegmentation("میںنے") == Segmentation()
+    def testWordSegmentationMaxSegmentLengthNoneMatchesDefault(self):
+        """Verify an explicit None ceiling behaves exactly like omitting it."""
+        ra = RomanAlfaz([Vocabulary({"میں": 3, "نے": 2, "کھایا": 1})])
 
-    def testWordSegmentationEmptyAndNormalizationEmptyPhrases(self):
-        """Verify empty input and input that normalizes to empty both return a
-        blank segmentation."""
-        ra = RomanAlfaz([Vocabulary({"میں": 3})])
+        assert ra.wordSegmentation("میںنےکھایا", None) == ra.wordSegmentation("میںنےکھایا")
 
-        assert ra.wordSegmentation("") == Segmentation()
-        assert ra.wordSegmentation("\u0640") == Segmentation()  # ARABIC TATWEEL only
+    def testWordSegmentationMaxSegmentLengthCanKeepUnknownRunWhole(self):
+        """Verify a ceiling above the dictionary's longest word lets a long unknown
+        run stand as one segment instead of being chopped at the window."""
+        ra = RomanAlfaz([Vocabulary({"کتاب": 10})])
+
+        # The longest dictionary word is 4 characters, so the default window
+        # splits the 7-character run
+        assert ra.wordSegmentation("اٹکجھڑپ") == "اٹک جھڑپ"
+        assert ra.wordSegmentation("اٹکجھڑپ", maxSegmentLength=12) is None
+
+    def testWordSegmentationMaxSegmentLengthForcesFinerSplits(self):
+        """Verify a ceiling below the dictionary's longest word splits more finely,
+        because longer parts are never considered."""
+        ra = RomanAlfaz([Vocabulary({"میں": 3, "نے": 2})])
+
+        assert ra.wordSegmentation("میںنے") == "میں نے"
+        assert ra.wordSegmentation("میںنے", maxSegmentLength=2) == "م یں نے"
+        assert ra.wordSegmentation("میںنے", maxSegmentLength=1) == "م ی ں ن ے"
+
+    def testWordSegmentationMaxSegmentLengthMustBePositive(self):
+        """Verify a non-positive ceiling is rejected with an AssertionError instead
+        of surfacing symspell's StopIteration."""
+        ra = RomanAlfaz([Vocabulary({"میں": 3, "نے": 2})])
+
+        with pytest.raises(AssertionError):
+            ra.wordSegmentation("میںنے", maxSegmentLength=0)
+
+        with pytest.raises(AssertionError):
+            ra.wordSegmentation("میںنے", maxSegmentLength=-1)
+
+    def testWordSegmentationPreservesInputUnderMaxSegmentLength(self):
+        """Verify the input-plus-spaces invariant holds at every ceiling."""
+        ra = RomanAlfaz([Vocabulary({"میں": 3, "نے": 2, "کھایا": 1})])
+
+        phrase = "مِیںنےکھایا"
+
+        for ceiling in (1, 2, 3, 50):
+            result = ra.wordSegmentation(phrase, maxSegmentLength=ceiling)
+            assert result is None or result.replace(" ", "") == phrase
 
     def testRecompileFailureLeavesArabicSegmentationIndexIntact(self):
         """A recompile that fails mid-build leaves the previously committed
         segmentation index intact."""
         v1 = Vocabulary({"میں": 3, "نے": 2})
         ra = RomanAlfaz([v1])
-        assert ra.wordSegmentation("میںنے").distance == 1
+        assert ra.wordSegmentation("میںنے") == "میں نے"
 
         bad = Vocabulary({"abc": 1})  # Latin chars are outside the Arabic->Roman map
         with pytest.raises(AssertionError):
             ra.addVocabulary(bad)
 
-        assert ra.wordSegmentation("میںنے").distance == 1
+        assert ra.wordSegmentation("میںنے") == "میں نے"
 
     def testRomanWordLengthStatsForKnownVocabulary(self):
         """Verify min/max roman word length are computed correctly for a known vocabulary."""

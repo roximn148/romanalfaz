@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Added
+- `maxSegmentLength` argument on `RomanAlfaz.wordSegmentation()`: overrides the
+  segmentation window, which defaults to the longest arabic word in the
+  aggregate dictionary. Must be positive when given
+
+### Changed
+- `RomanAlfaz.wordSegmentation()` now returns the input text with only the
+  missing spaces inserted, instead of the normalized segmentation: positional
+  variants, tatweel, diacritics, punctuation, digits, and existing spacing are
+  preserved, because the phrase is normalized only to locate the boundaries.
+  The return type is `str | None`, with `None` when no space needed inserting
+
+### Removed
+- `romanalfaz.engine.Segmentation`, and the `distance` argument with the
+  `corrected` and `distance` fields of the segmentation result. Spelling
+  correction is no longer part of segmentation
+
 ## [0.2.0a2] - 2026-12-17
 
 ### Added

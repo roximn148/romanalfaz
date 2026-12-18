@@ -318,23 +318,90 @@ class Suggestion(NamedTuple):
 
 
 # ******************************************************************************
-class Segmentation(NamedTuple):
-    """Arabic-script word segmentation result pairing the segmented phrase
-    with its spelling-corrected variant and the total edit distance.
+def insertMissingSpaces(phrase: str, segments: list[str]) -> str | None:
+    """Reinserts the word boundaries found by the segmentation index into the
+    original arabic-script text, leaving every other codepoint untouched.
 
-    All fields have defaults, so ``Segmentation()`` constructs the blank
-    (empty) segmentation that :py:meth:`RomanAlfaz.wordSegmentation` returns
-    for empty input or an engine with no arabic-script words.
+    ``segments`` is the ordered list of words the index found in
+    :py:func:`~romanalfaz.urduspell.normalize` of the phrase. Each one is located
+    in the phrase by growing the shortest span whose normalized form equals the
+    segment: normalization is prefix-monotone, so the shortest span is the correct
+    one and no span grows past the segment's own length. Whitespace already in
+    the phrase is carried over verbatim and never receives a second space, so the
+    result is the input plus the inserted spaces and nothing else.
+
+    Args:
+        phrase (str): The original arabic-script text, unmodified.
+        segments (list[str]): The words the phrase was segmented into, in order,
+            with no empty entries.
+
+    Returns:
+        str | None: ``phrase`` with a space inserted at every boundary that does
+        not already sit on whitespace, or ``None`` when no space needed inserting.
+
+    Example:
+        >>> insertMissingSpaces("میںنے", ["میں", "نے"])
+        'میں نے'
+        >>> insertMissingSpaces("میں  نے", ["میں", "نے"]) is None
+        True
     """
+    assert isinstance(phrase, str)
+    assert isinstance(segments, list)
 
-    segmented: str = ""
-    """(str): The input words separated by spaces, preserving the input spelling."""
-    corrected: str = ""
-    """(str): The same segmentation with spelling corrections applied, as enabled
-    by the ``distance`` argument of :py:meth:`RomanAlfaz.wordSegmentation`."""
-    distance: int = 0
-    """(int): The total edit distance between the input and the corrected
-    segmentation, counting the inserted spaces."""
+    # Rebuilt piece by piece: input codepoints are copied verbatim, only the
+    # missing boundaries are appended.
+    pieces: list[str] = []
+    cursor = 0
+    inserted = False
+
+    for segment in segments:
+        # Whitespace is already a boundary: carry it over so the next space does
+        # not land beside it.
+        while cursor < len(phrase) and phrase[cursor].isspace():
+            pieces.append(phrase[cursor])
+            cursor += 1
+
+        if cursor >= len(phrase):
+            # The segments ran out of text: nothing left to place a boundary in.
+            break
+
+        # Grow the shortest span of the original text whose normalized form is
+        # this segment. A normalized form longer than the segment can never come
+        # back down to match it, which also keeps every normalize call small.
+        start = cursor
+        end = start
+        matched = False
+        while end <= len(phrase):
+            normalized = normalize(phrase[start:end])
+            if normalized == segment:
+                matched = True
+                break
+            if len(normalized) > len(segment):
+                break
+            end += 1
+
+        if not matched:
+            # The segments no longer align with the text: stop inserting and
+            # carry the remainder over verbatim rather than lose it.
+            break
+
+        # Non-letters that contribute nothing to the normalized form (punctuation,
+        # digits, marks) belong to the word they follow, so the boundary lands
+        # after them: "میں،نے" segments as "میں، نے".
+        while end < len(phrase) and not phrase[end].isspace():
+            if len(normalize(phrase[start:end + 1])) != len(segment):
+                break
+            end += 1
+
+        if pieces and not pieces[-1].isspace():
+            pieces.append(" ")
+            inserted = True
+
+        pieces.append(phrase[start:end])
+        cursor = end
+
+    pieces.append(phrase[cursor:])
+    return "".join(pieces) if inserted else None
 
 
 # ******************************************************************************
@@ -855,7 +922,7 @@ class RomanAlfaz:
         return normalize(arabicWord) in self.arabicWords
 
     # **************************************************************************
-    def wordSegmentation(self, phrase: str, distance: int = 0) -> Segmentation:
+    def wordSegmentation(self, phrase: str, maxSegmentLength: int | None = None) -> str | None:
         """
         Segments run-together arabic-script Urdu text into dictionary words.
 
@@ -865,56 +932,74 @@ class RomanAlfaz:
         spaces are preserved and considered for the optimum segmentation; text
         with no dictionary coverage is split at heuristic boundaries.
 
-        The phrase is normalized with :py:func:`romanalfaz.urduspell.normalize`
-        before segmentation, so positional variants, tatweel, and removable
-        diacritics fold to the dictionary's normalized keys; that normalization
-        also strips punctuation, digits, and marks from the result.
+        The result is the input text with a space inserted at every boundary and
+        nothing else changed: positional variants, tatweel, diacritics,
+        punctuation, digits, and existing spacing are all preserved. The phrase
+        is normalized with :py:func:`romanalfaz.urduspell.normalize` only to
+        locate those boundaries, so that normalization never reaches the output.
+
+        A segment never grows past ``maxSegmentLength``, which bounds how finely
+        run-together text with no dictionary coverage can be split. The default
+        ``None`` lets the dictionary decide: the ceiling is then the longest
+        arabic word in the aggregate vocabulary, so a long unknown run stands
+        whole whenever no dictionary word is longer than it. Raising the ceiling
+        above that keeps long unknown runs unsplit; lowering it below splits them
+        more finely. Known compounds are unaffected either way, because they win
+        the segmentation at zero edit distance.
 
         Args:
             phrase (str): The arabic-script text to segment.
-            distance (int): Maximum edit distance for correcting each segment
-                (default is 0, segmentation only; 1 or 2 also corrects
-                misspelled segments). The segmented output preserves the
-                original spelling; corrections are reported in the returned
-                segmentation's ``corrected`` field.
+            maxSegmentLength (int | None): Upper bound on the length of a segment,
+                in characters (default is None, which takes the bound from the
+                dictionary: the longest arabic word in the aggregate vocabulary).
+                Must be positive when given.
 
         Returns:
-            Segmentation: ``segmented`` (the input words separated by spaces,
-            original spelling preserved), ``corrected`` (the same segmentation
-            with spelling corrections), and ``distance`` (total edit distance,
-            counting the inserted spaces). An empty phrase (or one that
-            normalizes to empty), or an engine with no arabic-script words,
-            yields a blank segmentation. symspellpy's upstream log-probability
-            metric is not surfaced.
+            str | None: The input with the missing spaces inserted, or ``None``
+            when there is nothing to insert: an empty phrase, a phrase that
+            normalizes to empty, an engine with no arabic-script words, or text
+            whose words are already separated. Callers that want the best
+            available text can write ``wordSegmentation(phrase) or phrase``.
 
         Raises:
-            AssertionError: If `phrase` is not a string, or `distance` is
-                outside the valid range [0, 2].
+            AssertionError: If `phrase` is not a string, or `maxSegmentLength` is
+                neither ``None`` nor positive.
 
         Example:
             >>> from romanalfaz import RomanAlfaz
             >>> from romanalfaz.engine import Vocabulary
             >>> ra = RomanAlfaz(vocabularies=[Vocabulary({"میں": 3, "نے": 2, "کھایا": 1})])
-            >>> ra.wordSegmentation("میںنےکھایا").segmented
+            >>> ra.wordSegmentation("میںنےکھایا")
             'میں نے کھایا'
+            >>> ra.wordSegmentation("میں  نے") is None
+            True
+            >>> ra.wordSegmentation("میںنے", maxSegmentLength=1)
+            'م ی ں ن ے'
         """
         assert isinstance(phrase, str)
-        assert 0 <= distance <= 2
+        assert maxSegmentLength is None or maxSegmentLength > 0
 
         # An engine with no arabic-script words cannot segment anything: the
         # upstream word_segmentation would raise StopIteration on an empty
-        # dictionary, so report the blank segmentation instead.
+        # dictionary, so report no segmentation instead.
         if not self.arabicSymSpell.words:
-            return Segmentation()
+            return None
+
+        # The index is keyed on normalized words, so the phrase is normalized to
+        # find the boundaries; insertMissingSpaces then maps those boundaries back
+        # onto the original text. A None ceiling is symspell's own default, which
+        # takes the bound from the dictionary's longest word.
+        normalizedPhrase = normalize(phrase)
+        if not normalizedPhrase:
+            return None
 
         composition = self.arabicSymSpell.word_segmentation(
-            normalize(phrase), max_edit_distance=distance
+            normalizedPhrase,
+            max_edit_distance=0,
+            max_segmentation_word_length=maxSegmentLength,
         )
-        return Segmentation(
-            composition.segmented_string,
-            composition.corrected_string,
-            composition.distance_sum,
-        )
+        segments = composition.segmented_string.split(" ")
+        return insertMissingSpaces(phrase, [segment for segment in segments if segment])
 
 
 # ******************************************************************************

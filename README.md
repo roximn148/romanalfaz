@@ -121,15 +121,37 @@ arabic-script Urdu text, splitting it into the words the dictionary knows:
 ```python
 >>> ra = RomanAlfaz()
 
->>> ra.wordSegmentation('میںنےکھایا').segmented
+>>> ra.wordSegmentation('میںنےکھایا')
 'میں نے کھایا'
 ```
 
-The phrase is normalized before segmentation, so positional variants, tatweel,
-and removable diacritics fold to dictionary keys, and existing spaces are
-preserved. The `distance` argument (default 0) enables spelling correction of
-segments; corrections are reported in the returned segmentation's `corrected`
-field.
+The result is your text with a space at every word boundary and nothing else
+changed: positional variants, tatweel, diacritics, punctuation, digits, and
+existing spacing are all preserved, because the phrase is normalized only to
+locate the boundaries. It returns `None` when there is nothing to insert, so a
+caller never has to compare the result against the input:
+
+```python
+>>> ra.wordSegmentation('میں نے') is None
+True
+```
+
+The segmentation window defaults to the longest word in the dictionary, so a
+long run with no dictionary coverage can stand unsplit. `maxSegmentLength`
+overrides that bound:
+
+```python
+>>> from romanalfaz.engine import Vocabulary
+>>> sparse = RomanAlfaz(vocabularies=[Vocabulary({'کتاب': 10})])
+
+# the window is 4, so the 7-character run is chopped
+>>> sparse.wordSegmentation('اٹکجھڑپ')
+'اٹک جھڑپ'
+
+# raising the ceiling lets the run stand whole
+>>> sparse.wordSegmentation('اٹکجھڑپ', maxSegmentLength=12) is None
+True
+```
 
 ### Interactive Examples
 

@@ -68,9 +68,18 @@ Word Segmentation
 -----------------
 :py:meth:`~romanalfaz.engine.RomanAlfaz.wordSegmentation` inserts the missing
 spaces in run-together arabic-script Urdu text, splitting it into the words
-the dictionary knows. The phrase is normalized first, existing spaces are
-preserved, and the ``distance`` argument (default 0) enables spelling
-correction of segments.
+the dictionary knows. The result is the input text with a space at every word
+boundary and nothing else changed: positional variants, tatweel, diacritics,
+punctuation, digits, and existing spacing are all preserved, because the
+phrase is normalized only to locate the boundaries. It returns ``None`` when
+there is nothing to insert, so a caller never has to compare the result
+against the input.
+
+The segmentation window defaults to the longest word in the dictionary, which
+is also why a long run with no dictionary coverage can stand unsplit.
+``maxSegmentLength`` overrides that bound: a smaller value splits run-together
+text more finely, a larger one lets long unknown runs stay whole. It must be
+positive when given.
 
 Outputs and Edit Distance
 -------------------------
