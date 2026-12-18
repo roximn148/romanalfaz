@@ -45,6 +45,15 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   integer-keyed view of `LIGATURE_MAP` that `str.translate` requires, carrying
   no information the public table does not
 
+### Fixed
+- `RomanAlfaz.suggest()` truncates to `maxPredictions` by dictionary frequency
+  instead of arrival order, so higher-frequency candidates are no longer
+  discarded, and its output is now deterministic across processes. Arrival
+  order follows set iteration and therefore `PYTHONHASHSEED`, which made both
+  the surviving candidates and their order vary between runs; selection is now
+  ranked by frequency (ties broken by term) before the cut, and the final sort
+  breaks frequency ties by arabic script
+
 ## [0.2.0a2] - 2026-12-17
 
 ### Added

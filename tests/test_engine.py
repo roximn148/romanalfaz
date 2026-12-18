@@ -3,11 +3,49 @@
 # This source code is licensed under the MIT license found in the
 # LICENSE.txt file in the root directory of this source tree.
 # ******************************************************************************
+import json
+import os
+import subprocess
+import sys
 from unittest.mock import mock_open, patch
 
 import pytest
 
 from romanalfaz.engine import RomanAlfaz, Suggestion, Vocabulary
+
+
+def _suggestTier1UnderSeed(seed: str) -> list[dict]:
+    """Query the default engine for ``'aa'`` in a subprocess pinned to a hash seed.
+
+    Returns the one-edit tier as a list of suggestion field dicts. The hash seed
+    must vary across processes: the suggestion pipeline flattens candidates
+    across encodings and expands homonyms through sets, whose iteration order
+    follows ``PYTHONHASHSEED``, so an in-process run cannot observe
+    seed-invariance. Each seed therefore gets its own interpreter.
+
+    Args:
+        seed (str): Value for ``PYTHONHASHSEED`` in the child interpreter.
+
+    Returns:
+        list[dict]: The one-edit tier suggestions, each as a field dict.
+    """
+    script = (
+        "import json\n"
+        "from romanalfaz import RomanAlfaz\n"
+        "engine = RomanAlfaz()\n"
+        "_, tier, _ = engine.suggest('aa', distance=1, maxPredictions=5)\n"
+        "print(json.dumps([item._asdict() for item in tier]))\n"
+    )
+    env = dict(os.environ, PYTHONHASHSEED=seed, PYTHONIOENCODING="utf-8")
+    proc = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env=env,
+    )
+    assert proc.returncode == 0, f"suggest failed under seed {seed}:\n{proc.stderr}"
+    return json.loads(proc.stdout)
 
 
 # ******************************************************************************
@@ -740,6 +778,29 @@ class TestRomanAlfaz:
         # The failed build must not clobber the previously consistent statistics
         assert ra.minRomanWordLength == 4
         assert ra.maxRomanWordLength == 4
+
+    def testSuggestOutputIsInvariantAcrossHashSeeds(self):
+        """suggest() returns an identical one-edit tier under different hash seeds.
+
+        Candidate selection must be ranked by dictionary frequency rather than
+        left in arrival order: arrival order follows set iteration, which
+        follows PYTHONHASHSEED, so an order-dependent cut changes the returned
+        words between processes. Seed 12345 and seed 0 diverged under the old
+        arrival-order truncation.
+        """
+        assert _suggestTier1UnderSeed("0") == _suggestTier1UnderSeed("12345")
+
+    def testSuggestKeepsHighFrequencyMatchesWhenTruncating(self):
+        """Truncation keeps the most frequent candidates and discards none.
+
+        For 'aa' the two highest-frequency one-edit candidates are یک (AYK) and
+        یہ (YH). The old arrival-order cut dropped them depending on the seed;
+        frequency-ranked selection keeps both. Seed 12345 is used because the
+        arrival-order cut dropped these two under it.
+        """
+        encodedRomans = {item["encodedRoman"] for item in _suggestTier1UnderSeed("12345")}
+        assert "AYK" in encodedRomans
+        assert "YH" in encodedRomans
 
 
 # ******************************************************************************

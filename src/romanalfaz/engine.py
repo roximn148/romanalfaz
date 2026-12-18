@@ -825,11 +825,17 @@ class RomanAlfaz:
             # Flatten the nested suggestion lists for the current tier into a single stream
             matches = chain.from_iterable([s[tier] for s in suggestions])
 
-            # Deduplicate based on the term (Arabic word) while preserving one instance per term
-            matches = list({match.term: match for match in matches}.values())
+            # Deduplicate by the encoded roman term, keeping one instance per term
+            deduped = {match.term: match for match in matches}
+
+            # Rank by dictionary frequency (descending), breaking ties by term, before
+            # truncating. Cutting in arrival order instead discards candidates purely
+            # because of the set-iteration order they arrived in, dropping
+            # higher-frequency words; arrival order is not stable across processes.
+            ranked = sorted(deduped.values(), key=lambda match: (-match.count, match.term))
 
             # Return only the top N unique suggestions
-            return matches[:atmost]
+            return ranked[:atmost]
 
         # ------------------------------------------------------------------
 
@@ -850,8 +856,11 @@ class RomanAlfaz:
                     for sg in tierSuggestions
                     for (wd, fr) in self._reverseMapping.get(sg.term, set())
                 ]
+                # Sort by frequency descending, breaking ties by arabic script so the
+                # order cannot depend on the set-iteration order of the homonym
+                # expansion above, which follows PYTHONHASHSEED.
                 tierSuggestions = sorted(
-                    tierSuggestions, key=lambda item: item.frequency, reverse=True
+                    tierSuggestions, key=lambda item: (-item.frequency, item.arabic)
                 )
             results.append(tierSuggestions)
 
