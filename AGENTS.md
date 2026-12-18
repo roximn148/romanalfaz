@@ -52,6 +52,7 @@ Follow the existing in-file conventions exactly; they are deliberate:
 - Commit titles: single line with a short conventional prefix (for example, `feat:`, `fix:`, `ref:`, `chore:`, `docs:`, `ver:`) and a concise summary.
 - `CHANGELOG.md` follows Keep a Changelog + SemVer.
 - For user-visible changes, add an entry under `## [Unreleased]` in the same commit that makes the change.
+- Before a version bump, review `[Unreleased]`: entries accumulate per session, so frame each against the previous release, merge them into cohesive bullets, and keep each entry terse — the salient change, not the details.
 - Release flow: bump `version` in `pyproject.toml`, promote `[Unreleased]` into a dated release section in `CHANGELOG.md`, and tag `v<version>`.
 
 ## Notes
