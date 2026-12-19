@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [0.3.0a2] - 2026-12-20
+
 ### Added
 - `script` argument on `suggest()`, `getExactMatches()`, and `getBestMatch()`, with
   the new `Script` enum (`ROMAN` / `ARABIC`), selecting which dictionary the lookup
