@@ -10,7 +10,8 @@ for the romanalfaz package.
 
 # ******************************************************************************
 from collections import Counter, defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from enum import Enum
 from itertools import chain
 from pathlib import Path
 from typing import NamedTuple
@@ -22,6 +23,23 @@ from symspellpy.suggest_item import SuggestItem
 from .algorithm import tafseerUrduAr2Rm, tafseerUrduRm2Rm
 from .exceptions import DictionaryNotFoundError
 from .urduspell import normalize
+
+
+# ******************************************************************************
+class Script(Enum):
+    """Selects the script a suggestion lookup runs against.
+
+    Each member routes :py:meth:`RomanAlfaz.suggest` (and its helpers
+    :py:meth:`RomanAlfaz.getExactMatches` and :py:meth:`RomanAlfaz.getBestMatch`)
+    to the dictionary keyed on that script:
+
+    * ``ROMAN``: roman-script input, looked up in the encoded-roman dictionary.
+    * ``ARABIC``: arabic-script input, looked up in the normalized arabic
+      dictionary.
+    """
+
+    ROMAN = "roman"
+    ARABIC = "arabic"
 
 
 # ******************************************************************************
@@ -405,6 +423,93 @@ def _insertMissingSpaces(phrase: str, segments: list[str]) -> str | None:
 
 
 # ******************************************************************************
+class _Pathway(NamedTuple):
+    """The script-specific stages of the suggest pipeline.
+
+    A pathway bundles the three hooks that adapt the one shared lookup
+    pipeline to a single script:
+
+    * ``prepare`` turns the input word into the dictionary keys to look up.
+    * ``engine`` selects the SymSpell dictionary those keys are looked up in.
+    * ``expand`` turns each surviving dictionary term into zero or more
+      ``(arabic, encodedRoman, frequency)`` result triples.
+
+    Everything downstream — tier separation, deduplication, frequency
+    ranking, truncation, and the final sort — is shared by every pathway.
+    Adding a script means adding one :py:class:`Script` member and one entry
+    to ``_SCRIPT_PATHWAYS``; the pipeline itself never changes.
+    """
+
+    prepare: Callable[["RomanAlfaz", str], list[str]]
+    engine: Callable[["RomanAlfaz"], SymSpell]
+    expand: Callable[["RomanAlfaz", str, int], Iterable[tuple[str, str, int]]]
+
+
+# ******************************************************************************
+def _prepareRomanPathway(ra: "RomanAlfaz", word: str) -> list[str]:
+    """Expands roman-script input into every possible encoded roman key."""
+    return list(tafseerUrduRm2Rm(word))
+
+
+def _romanPathwayEngine(ra: "RomanAlfaz") -> SymSpell:
+    """Selects the encoded-roman dictionary."""
+    return ra.romanUrduSymSpell
+
+
+def _expandRomanPathway(ra: "RomanAlfaz", term: str, count: int) -> list[tuple[str, str, int]]:
+    """Restores every stored arabic spelling behind a matched roman key.
+
+    The roman dictionary is keyed on encoded terms, so the match says nothing
+    about which arabic spellings produced it. The reverse mapping holds those
+    spellings and their own frequencies, and one matched key can expand into
+    several results — one per stored spelling.
+    """
+    return [(arWord, term, fr) for (arWord, fr) in ra._reverseMapping.get(term, set())]
+
+
+def _prepareArabicPathway(ra: "RomanAlfaz", word: str) -> list[str]:
+    """Normalizes arabic-script input into its single dictionary key.
+
+    The arabic dictionary is keyed on normalized words, and arabic input
+    carries no roman-style ambiguity to permute: the normalized form is the
+    only key the input can look up under.
+    """
+    normalizedWord = normalize(word)
+    return [normalizedWord] if normalizedWord else []
+
+
+def _arabicPathwayEngine(ra: "RomanAlfaz") -> SymSpell:
+    """Selects the normalized arabic dictionary."""
+    return ra.arabicUrduSymSpell
+
+
+def _expandArabicPathway(ra: "RomanAlfaz", term: str, count: int) -> list[tuple[str, str, int]]:
+    """Returns the matched arabic key as the result word.
+
+    The arabic dictionary is keyed on normalized words, so the matched term
+    is itself the result's arabic script, carrying the frequency summed
+    across the surface forms that normalize alike. The encoded roman
+    representation is computed on the spot: normalization is idempotent and
+    the rebuild fences every indexed word through the same encoder, so the
+    key always encodes cleanly.
+    """
+    encRomanWord, undef = tafseerUrduAr2Rm(term)
+    assert undef == 0, f"{undef} unmapped character(s) in dictionary word {term!r}"
+    return [(term, encRomanWord, count)]
+
+
+# ******************************************************************************
+_ROMAN_PATHWAY = _Pathway(_prepareRomanPathway, _romanPathwayEngine, _expandRomanPathway)
+_ARABIC_PATHWAY = _Pathway(_prepareArabicPathway, _arabicPathwayEngine, _expandArabicPathway)
+
+# The script dispatch table: every Script member routes to its pathway.
+_SCRIPT_PATHWAYS: dict[Script, _Pathway] = {
+    Script.ROMAN: _ROMAN_PATHWAY,
+    Script.ARABIC: _ARABIC_PATHWAY,
+}
+
+
+# ******************************************************************************
 class RomanAlfaz:
     """
     `RomanAlfaz` facilitates fuzzy matching between input roman-script
@@ -421,9 +526,10 @@ class RomanAlfaz:
             perform efficient, high-performance edit-distance lookups and spelling
             corrections.
         arabicUrduSymSpell (SymSpell): A second SymSpell engine keyed by the normalized
-            arabic-script words of the aggregate vocabulary, backing wordSegmentation.
-            Rebuilt from the aggregate vocabulary on every internal index rebuild, so
-            it stays in sync with all attached vocabularies.
+            arabic-script words of the aggregate vocabulary, backing wordSegmentation,
+            the arabic-script suggest pathway, and hasWord. Rebuilt from the aggregate
+            vocabulary on every internal index rebuild, so it stays in sync with all
+            attached vocabularies.
         minRomanWordLength (int | None): The minimum length, in characters, of the
             encoded roman words in the aggregate dictionary. None when the dictionary
             is empty. Recomputed from the aggregate vocabulary on every internal index
@@ -475,13 +581,6 @@ class RomanAlfaz:
         # a single Roman word key without overwriting each other.
         # Internal to the index rebuild and the suggest() homonym resolution.
         self._reverseMapping: defaultdict = defaultdict(set)
-
-        # Holds the normalized arabic-script forms of every dictionary word for
-        # O(1) existence checks in hasWord. Rebuilt from the aggregate vocabulary
-        # on every index rebuild, so it stays in sync with all attached vocabularies.
-        # Deliberately mirrors arabicUrduSymSpell's keys as an independent existence
-        # check; see the STAGE 2b note in _recompileLookup.
-        self._arabicWords: set[str] = set()
 
         # Holds the minimum and maximum length (in characters) of the encoded
         # roman words in the aggregate dictionary. None when the dictionary is
@@ -628,7 +727,6 @@ class RomanAlfaz:
             distance_comparer=EditDistance(DistanceAlgorithm.DAMERAU_OSA_FAST)
         )
         freshReverseMapping: defaultdict[str, set[tuple[str, int]]] = defaultdict(set)
-        freshArabicWords: set[str] = set()
         freshMinRomanWordLength: int | None = None
         freshMaxRomanWordLength: int | None = None
 
@@ -639,19 +737,15 @@ class RomanAlfaz:
         for vocab in self._vocabularies:
             aggregateCounter.update(vocab.counter)
 
-        # STAGE 2b: Index arabic-script words for direct existence checks --------
-        # Project the aggregate vocabulary into normalized arabic-script keys so
-        # hasWord can answer word-presence queries in O(1) without fuzzy matching.
+        # STAGE 2b: Project arabic-script words into normalized keys -------------
         # Distinct surface forms that normalize to the same key have their
-        # frequencies summed (the same collision handling as the roman side), and
-        # the counter feeds the arabic-script segmentation engine in STAGE 4.
-        # The set deliberately mirrors the segmentation engine's keys: the
-        # existence check stays independent of the index's configuration, and
-        # the atomic rebuild keeps both structures in sync by construction.
+        # frequencies summed (the same collision handling as the roman side).
+        # The counter feeds the arabic-script lookup engine in STAGE 4, which
+        # backs wordSegmentation, the arabic-script suggest pathway, and the
+        # O(1) membership check in hasWord.
         freshArabicFreqCounter: Counter[str] = Counter()
         for arabicWord, freq in aggregateCounter.items():
             freshArabicFreqCounter[normalize(arabicWord)] += freq
-        freshArabicWords = set(freshArabicFreqCounter)
 
         # STAGE 3: Romanization & Homonym Mapping ------------------------------
         # Different Arabic words can resolve to the exact same Romanized string.
@@ -704,24 +798,25 @@ class RomanAlfaz:
         self.romanUrduSymSpell = freshSymSpell
         self.arabicUrduSymSpell = freshArabicSymSpell
         self._reverseMapping = freshReverseMapping
-        self._arabicWords = freshArabicWords
         self.minRomanWordLength = freshMinRomanWordLength
         self.maxRomanWordLength = freshMaxRomanWordLength
 
     # **************************************************************************
     def _dictLookup(
-        self, encRomanWord: str, *, distance: int
+        self, word: str, *, distance: int, symSpell: SymSpell
     ) -> tuple[list[SuggestItem], list[SuggestItem], list[SuggestItem]]:
         """
         Performs a fuzzy lookup in the dictionary based on edit distance.
 
-        This method queries SymSpell for words similar to the provided roman-script
-        input and separates results by their exact match (distance 0) or edit distance
-        (1 or 2).
+        This method queries the given SymSpell engine for words similar to the
+        provided input and separates results by their exact match (distance 0) or
+        edit distance (1 or 2).
 
         Args:
-            encRomanWord (str): The Roman-script word to search for.
+            word (str): The dictionary key to search for, in the script the
+                engine is keyed on.
             distance (int): Maximum allowed edit distance (must be 0, 1, or 2).
+            symSpell (SymSpell): The dictionary engine to search.
 
         Returns:
             tuple[list, list, list]: A tuple containing three lists corresponding
@@ -735,8 +830,8 @@ class RomanAlfaz:
         assert 0 <= distance <= 2
 
         # Query SymSpell with specified edit distance constraints
-        suggestions = self.romanUrduSymSpell.lookup(
-            encRomanWord,
+        suggestions = symSpell.lookup(
+            word,
             Verbosity.CLOSEST,
             max_edit_distance=distance,
             include_unknown=False,
@@ -762,21 +857,37 @@ class RomanAlfaz:
 
     # **************************************************************************
     def suggest(
-        self, romanWord: str, distance: int = 1, maxPredictions: int | None = 5
+        self,
+        word: str,
+        distance: int = 1,
+        maxPredictions: int | None = 5,
+        script: Script = Script.ROMAN,
     ) -> tuple[list[Suggestion], list[Suggestion], list[Suggestion]]:
         """
-        Generates a ranked list of suggested arabic-script Urdu words based on
-        roman-script input. This method performs the fuzzy lookup and returns
-        the encoded roman spellings, arabic-script representation and
-        corresponding word usage frequencies for further processing.
+        Generates a ranked list of suggested arabic-script Urdu words from input
+        in the selected script. The method performs the fuzzy lookup in the
+        dictionary keyed on that script and returns the encoded roman spellings,
+        arabic-script representation and corresponding word usage frequencies
+        for further processing.
 
+        Each script routes through a pathway: input preparation, the dictionary
+        to look up, and result expansion. Tier separation, ranking, truncation,
+        and sorting are shared by every pathway. The roman pathway permutes the
+        input into every possible encoded roman key and restores the stored
+        arabic spellings behind each matched key. The arabic-script pathway
+        looks up the single normalized key of the input and returns the
+        dictionary key itself as the suggestion, with the frequency summed
+        across the surface forms that normalize alike. Input in the other
+        script matches nothing and yields empty tiers.
 
         Args:
-            romanWord (str): The roman-script word to transliterate.
+            word (str): The input word, in the script selected by ``script``.
             distance (int): Maximum edit distance to consider (default is 1).
             maxPredictions (int): Maximum number of unique suggestions per tier
                 before truncating the list (default is 5). Use ``None`` to get
                 all suggestions.
+            script (Script): Which dictionary the lookup runs against (default
+                is :py:attr:`Script.ROMAN`).
 
         Returns:
             tuple[list[Suggestion], list[Suggestion], list[Suggestion]]: A tuple
@@ -786,19 +897,32 @@ class RomanAlfaz:
             of frequency.
 
         Raises:
-            AssertionError: If `romanWord` is not a string.
+            AssertionError: If `word` is not a string, or `script` is not a
+                :py:class:`Script` member.
+
+        Example:
+            >>> from romanalfaz import RomanAlfaz, Script
+            >>> from romanalfaz.engine import Vocabulary
+            >>> ra = RomanAlfaz(vocabularies=[Vocabulary({کتاب: 10})])
+            >>> ra.suggest("kitab")[0]
+            [Suggestion(arabic='کتاب', encodedRoman='KTAB', frequency=10)]
+            >>> ra.suggest('کتاب', script=Script.ARABIC)[0]
+            [Suggestion(arabic='کتاب', encodedRoman='KTAB', frequency=10)]
         """
-        assert isinstance(romanWord, str)
+        assert isinstance(word, str)
+        assert isinstance(script, Script)
 
         # Return empty lists immediately if input is invalid or missing
-        if not romanWord:
+        if not word:
             return [], [], []
 
-        # Convert the Roman input into all possible Arabic-script permutations
-        encRomanWords = tafseerUrduRm2Rm(romanWord)
+        pathway = _SCRIPT_PATHWAYS[script]
+
+        # Prepare the dictionary keys this pathway looks up for the input word
+        preparedWords = pathway.prepare(self, word)
 
         # If no valid conversions exist, return empty results
-        if len(encRomanWords) == 0:
+        if len(preparedWords) == 0:
             return [], [], []
 
         # ------------------------------------------------------------------
@@ -825,7 +949,7 @@ class RomanAlfaz:
             # Flatten the nested suggestion lists for the current tier into a single stream
             matches = chain.from_iterable([s[tier] for s in suggestions])
 
-            # Deduplicate by the encoded roman term, keeping one instance per term
+            # Deduplicate by the dictionary term, keeping one instance per term
             deduped = {match.term: match for match in matches}
 
             # Rank by dictionary frequency (descending), breaking ties by term, before
@@ -839,9 +963,12 @@ class RomanAlfaz:
 
         # ------------------------------------------------------------------
 
-        # Perform lookup for each Arabic permutation of the input word
+        # Perform lookup for each prepared dictionary key, against the
+        # pathway's dictionary
+        symSpell = pathway.engine(self)
         suggestionsList = [
-            self._dictLookup(word, distance=distance) for word in encRomanWords
+            self._dictLookup(preparedWord, distance=distance, symSpell=symSpell)
+            for preparedWord in preparedWords
         ]
 
         # Process the three tiers
@@ -852,9 +979,11 @@ class RomanAlfaz:
             )
             if tierSuggestions:
                 tierSuggestions = [
-                    Suggestion(wd, sg.term, fr)
+                    Suggestion(arabic, encodedRoman, frequency)
                     for sg in tierSuggestions
-                    for (wd, fr) in self._reverseMapping.get(sg.term, set())
+                    for (arabic, encodedRoman, frequency) in pathway.expand(
+                        self, sg.term, sg.count
+                    )
                 ]
                 # Sort by frequency descending, breaking ties by arabic script so the
                 # order cannot depend on the set-iteration order of the homonym
@@ -875,46 +1004,52 @@ class RomanAlfaz:
 
     # **************************************************************************
     def getExactMatches(
-        self, romanWord: str, maxPredictions: int | None = 5
+        self, word: str, maxPredictions: int | None = 5, script: Script = Script.ROMAN
     ) -> list[Suggestion]:
         """
-        Generates of suggested arabic-script Urdu words which match exactly with the
-        roman-script input.
+        Generates suggested arabic-script Urdu words which match exactly with the
+        input.
 
         Args:
-            romanWord (str): The roman-script word to transliterate.
+            word (str): The input word, in the script selected by ``script``.
             maxPredictions (int): Maximum number of unique suggestions
                 to provide (default is 5). Use ``None`` to get
                 all suggestions.
+            script (Script): Which dictionary the lookup runs against
+                (default is :py:attr:`Script.ROMAN`).
 
         Returns:
             list[Suggestion]: A list of :py:class:`Suggestion` exact matching items
             in order of word frequency.
 
         Raises:
-            AssertionError: If `romanWord` is not a string.
+            AssertionError: If `word` is not a string, or `script` is not a
+                :py:class:`Script` member.
         """
         suggestions, _, _ = self.suggest(
-            romanWord, distance=1, maxPredictions=maxPredictions
+            word, distance=1, maxPredictions=maxPredictions, script=script
         )
         return suggestions
 
     # **************************************************************************
-    def getBestMatch(self, romanWord: str) -> Suggestion | None:
+    def getBestMatch(self, word: str, script: Script = Script.ROMAN) -> Suggestion | None:
         """
-        Get single best arabic-script Urdu word suggestion for the roman-script input.
+        Get single best arabic-script Urdu word suggestion for the input.
 
         Args:
-           romanWord (str): The roman-script word to transliterate.
+           word (str): The input word, in the script selected by ``script``.
+           script (Script): Which dictionary the lookup runs against
+               (default is :py:attr:`Script.ROMAN`).
 
         Returns:
            Suggestion | None: Exact matching :py:class:`Suggestion` item
            with the highest frequency. ``None`` is returned if no exact match is found.
 
         Raises:
-           AssertionError: If `romanWord` is not a string.
+           AssertionError: If `word` is not a string, or `script` is not a
+               :py:class:`Script` member.
         """
-        suggestions = self.getExactMatches(romanWord, maxPredictions=None)
+        suggestions = self.getExactMatches(word, maxPredictions=None, script=script)
         return suggestions[0] if suggestions else None
 
     # **************************************************************************
@@ -958,7 +1093,7 @@ class RomanAlfaz:
 
         # Compare normalized forms: folds positional variants, tatweel, and
         # removable diacritics so surface-spelling differences still match.
-        return normalize(arabicWord) in self._arabicWords
+        return normalize(arabicWord) in self.arabicUrduSymSpell.words
 
     # **************************************************************************
     def wordSegmentation(self, phrase: str, maxSegmentLength: int | None = None) -> str | None:

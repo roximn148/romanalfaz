@@ -11,7 +11,7 @@ from unittest.mock import mock_open, patch
 
 import pytest
 
-from romanalfaz.engine import RomanAlfaz, Suggestion, Vocabulary
+from romanalfaz.engine import RomanAlfaz, Script, Suggestion, Vocabulary
 
 
 def _suggestTier1UnderSeed(seed: str) -> list[dict]:
@@ -801,6 +801,103 @@ class TestRomanAlfaz:
         encodedRomans = {item["encodedRoman"] for item in _suggestTier1UnderSeed("12345")}
         assert "AYK" in encodedRomans
         assert "YH" in encodedRomans
+
+    def testSuggestArabicScriptReturnsExactMatch(self):
+        """suggest() with Script.ARABIC looks the word up in the arabic dictionary."""
+        ra = RomanAlfaz([Vocabulary({"کتاب": 10})])
+
+        exact, oneEdit, twoEdit = ra.suggest("کتاب", script=Script.ARABIC)
+
+        assert exact == [
+            Suggestion(arabic="کتاب", encodedRoman="KTAB", frequency=10)
+        ]
+        assert oneEdit == []
+        assert twoEdit == []
+
+    def testSuggestArabicScriptFoldsSurfaceVariants(self):
+        """An arabic query in a different surface form still matches the stored word."""
+        # Stored in base KAF form; normalization folds both spellings to one key.
+        ra = RomanAlfaz([Vocabulary({"كتاب": 10})])
+
+        exact, _, _ = ra.suggest("كتاﺐ", script=Script.ARABIC)
+
+        assert exact == [
+            Suggestion(arabic="کتاب", encodedRoman="KTAB", frequency=10)
+        ]
+
+    def testSuggestArabicScriptSumsFrequenciesOfSurfaceForms(self):
+        """Surface forms that normalize alike share one entry with summed frequency."""
+        v = Vocabulary({"کتاب": 10})
+        ra = RomanAlfaz([v])
+        v.add("كتاﺐ", 3)
+
+        exact, _, _ = ra.suggest("كتاﺐ", script=Script.ARABIC)
+
+        assert exact == [
+            Suggestion(arabic="کتاب", encodedRoman="KTAB", frequency=13)
+        ]
+
+    def testSuggestArabicScriptOneEditTier(self):
+        """A one-edit miss on the arabic side lands in the second tier."""
+        ra = RomanAlfaz([Vocabulary({"کتاب": 10})])
+
+        exact, oneEdit, _ = ra.suggest("تاب", script=Script.ARABIC)
+
+        assert exact == []
+        assert oneEdit == [
+            Suggestion(arabic="کتاب", encodedRoman="KTAB", frequency=10)
+        ]
+
+    def testSuggestWrongScriptInputYieldsEmpty(self):
+        """Input in the other script yields empty tiers instead of an error."""
+        ra = RomanAlfaz([Vocabulary({"کتاب": 10})])
+
+        assert ra.suggest("kitab", script=Script.ARABIC) == ([], [], [])
+        assert ra.suggest("کتاب", script=Script.ROMAN) == ([], [], [])
+
+    def testSuggestArabicScriptEmptyEngineYieldsEmpty(self):
+        """An engine with no vocabularies returns empty tiers on the arabic pathway."""
+        ra = RomanAlfaz(vocabularies=[])
+
+        assert ra.suggest("کتاب", script=Script.ARABIC) == ([], [], [])
+
+    def testSuggestRejectsNonEnumScriptArgument(self):
+        """A script argument that is not a Script member is rejected, not coerced."""
+        ra = RomanAlfaz([Vocabulary({"کتاب": 10})])
+
+        with pytest.raises(AssertionError):
+            ra.suggest("کتاب", script="arabic")
+        with pytest.raises(AssertionError):
+            ra.suggest("کتاب", script=None)
+
+    def testSuggestDefaultScriptIsRoman(self):
+        """Omitting script keeps the roman pathway: results are identical."""
+        ra = RomanAlfaz([Vocabulary({"کتاب": 10})])
+
+        assert ra.suggest("kitab") == ra.suggest("kitab", script=Script.ROMAN)
+
+    def testGetExactMatchesScriptArgument(self):
+        """getExactMatches() forwards script to the arabic pathway."""
+        ra = RomanAlfaz([Vocabulary({"کتاب": 10})])
+
+        assert ra.getExactMatches("کتاب", script=Script.ARABIC) == [
+            Suggestion(arabic="کتاب", encodedRoman="KTAB", frequency=10)
+        ]
+
+    def testGetBestMatchScriptArgument(self):
+        """getBestMatch() returns the arabic pathway's best match, or None."""
+        ra = RomanAlfaz([Vocabulary({"کتاب": 10})])
+
+        assert ra.getBestMatch("کتاب", script=Script.ARABIC) == Suggestion(
+            arabic="کتاب", encodedRoman="KTAB", frequency=10
+        )
+        assert ra.getBestMatch("قلم", script=Script.ARABIC) is None
+
+    def testGetBestMatchDefaultScriptIsRoman(self):
+        """getBestMatch() without script keeps the roman pathway."""
+        ra = RomanAlfaz([Vocabulary({"کتاب": 10})])
+
+        assert ra.getBestMatch("kitab") == ra.getBestMatch("kitab", script=Script.ROMAN)
 
 
 # ******************************************************************************

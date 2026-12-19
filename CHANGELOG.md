@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Added
+- `script` argument on `suggest()`, `getExactMatches()`, and `getBestMatch()`, with
+  the new `Script` enum (`ROMAN` / `ARABIC`), selecting which dictionary the lookup
+  runs against. The arabic-script pathway suggests from the normalized arabic
+  dictionary and returns its keys with summed frequencies.
+
+### Changed
+- The input parameter of `suggest()`, `getExactMatches()`, and `getBestMatch()` is
+  renamed `romanWord` to `word`: the input may now be in either script.
+
 ## [0.3.0a1] - 2026-12-18
 
 ### Added

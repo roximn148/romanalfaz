@@ -54,6 +54,19 @@ returns those spellings as written.
    engine.getBestMatch("kitab").arabic
    # 'کتاب', the spelling stored in words.normalized.sym
 
+Suggestions run against the script you choose. The default roman-script
+pathway is the one described above: roman input is permuted into encoded
+keys, looked up, and expanded back to the stored spellings. Passing
+``script=Script.ARABIC`` to :py:meth:`~romanalfaz.engine.RomanAlfaz.suggest`
+(or to :py:meth:`~romanalfaz.engine.RomanAlfaz.getExactMatches` and
+:py:meth:`~romanalfaz.engine.RomanAlfaz.getBestMatch`) looks the input up
+in the arabic-script dictionary instead, which is keyed on normalized words.
+That pathway returns the dictionary key itself in
+:py:attr:`~romanalfaz.engine.Suggestion.arabic`, with the frequency summed
+across the surface forms that normalize alike, and its encoded roman
+representation computed on the spot. Input in the other script matches
+nothing and yields empty tiers.
+
 
 API
 ================================================================================
@@ -69,7 +82,7 @@ API
    :align: center
    :figwidth: 100%
 
-   The internal workflow of the `RomanAlfaz.suggest`.
+   The internal workflow of the roman-script pathway of `RomanAlfaz.suggest`.
 
    (1) Encode the roman-script input. (2) Get a suggestions list
    from `SymSpell` for each encoding of the roman-script word. (3) Separate

@@ -113,6 +113,26 @@ The `distance` parameter determines the maximum search depth. The function
 will always include the lowest tiers as well and return results across
 all matching levels up to your configured limit.
 
+### Arabic-Script Suggestions
+
+Suggestions default to roman-script input. The `script` argument routes the
+lookup to the arabic-script dictionary instead:
+
+```python
+>>> from romanalfaz import RomanAlfaz, Script
+
+>>> ra = RomanAlfaz()
+>>> ra.suggest('کتاب', script=Script.ARABIC)[0]
+[Suggestion(arabic='کتاب', encodedRoman='KTAB', frequency=4643)]
+```
+
+The arabic dictionary is keyed on normalized words, so positional variants,
+tatweel, and diacritics still match, and each result carries the frequency
+summed across the spellings that normalize alike. The `arabic` field is the
+dictionary key itself rather than a stored spelling. `getExactMatches()` and
+`getBestMatch()` take the same argument. Input in the other script matches
+nothing and returns empty tiers.
+
 ### Word Segmentation (Arabic Script)
 
 `RomanAlfaz.wordSegmentation()` inserts the missing spaces in run-together

@@ -3,7 +3,7 @@
 # This source code is licensed under the MIT license found in the
 # LICENSE.txt file in the root directory of this source tree.
 # ******************************************************************************
-from .engine import RomanAlfaz, Suggestion, Vocabulary
+from .engine import RomanAlfaz, Script, Suggestion, Vocabulary
 from .exceptions import DictionaryNotFoundError, MaxVowelRunExceededError, RomanAlfazError
 
 __all__ = [
@@ -11,6 +11,7 @@ __all__ = [
     "MaxVowelRunExceededError",
     "RomanAlfaz",
     "RomanAlfazError",
+    "Script",
     "Suggestion",
     "Vocabulary",
 ]
