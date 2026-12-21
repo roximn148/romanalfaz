@@ -13,18 +13,18 @@ class TestCollation:
 
     The rank order is anchored to the CLDR ``ur`` tailoring with one deliberate
     relocation: TEH MARBUTA GOAL (ۃ, U+06C3) sits in the ta/teh family right
-    after TEH + HEH DOACHASHMEE (تھ), not in CLDR's heh-cluster slot.
+    after TEH (ت), not in CLDR's heh-cluster slot.
     """
 
-    def testOrderHas64Entries(self):
-        """The collation order covers the CLDR ``ur`` core letter set."""
-        assert len(URDU_COLLATION_ORDER) == 64
+    def testOrderIsSingleCharactersOnly(self):
+        """The order holds only single characters; aspirated compounds are not entries."""
+        assert len(URDU_COLLATION_ORDER) == 46
+        assert all(len(entry) == 1 for entry in URDU_COLLATION_ORDER)
 
-    def testTehMarbutaGoalRelocatedAfterTehHeh(self):
-        """ۃ (U+06C3) is placed at position 10, immediately after تھ."""
+    def testTehMarbutaGoalRelocatedIntoTaTehFamily(self):
+        """ۃ (U+06C3) sits in the ta/teh family, between ت (TEH) and ٹ (TTEH)."""
         idx = URDU_COLLATION_ORDER.index("\u06c3")  # ۃ TEH MARBUTA GOAL
-        assert idx == 9  # 0-based index -> position 10
-        assert URDU_COLLATION_ORDER[idx - 1] == "\u062a\u06be"  # تھ TEH + DOACHASHMEE
+        assert URDU_COLLATION_ORDER[idx - 1] == "\u062a"  # ت TEH
         assert URDU_COLLATION_ORDER[idx + 1] == "\u0679"  # ٹ TTEH
 
     def testPehPrecedesThehContraryToCodePoint(self):

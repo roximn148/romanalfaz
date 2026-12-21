@@ -15,20 +15,20 @@ them alphabetically. A plain ``sorted()`` on the strings therefore misorders
 tied suggestions; this module supplies the rank-map collation that orders them
 correctly.
 
-The rank order is anchored to the CLDR ``ur`` collation tailoring (the 64-entry
-core letter sequence), with one deliberate orthographic relocation: TEH MARBUTA
-GOAL (ۃ, U+06C3) is placed in the ta/teh family immediately after TEH + HE DO
-CHASHMI (تھ), rather than in CLDR's heh-cluster slot.
+The rank order is anchored to the CLDR ``ur`` collation tailoring (the
+single-character core letter sequence), with one deliberate orthographic
+relocation: TEH MARBUTA GOAL (ۃ, U+06C3) is placed in the ta/teh family
+immediately after TEH (ت), rather than in CLDR's heh-cluster slot.
 
 Design notes:
 
-* :data:`URDU_COLLATION_ORDER` is the canonical sequence; a character's 1-based
-  position in it *is* its rank.
+* :data:`URDU_COLLATION_ORDER` is the canonical sequence of single characters; a
+  character's 1-based position in it *is* its rank.
 * :func:`urduSpellCollationKey` normalizes first (via :func:`romanalfaz.urduspell.normalize`),
-  then ranks **per character**. Aspirated compounds (base + ھ) are listed in the
-  order for completeness, but the rank map keys single characters only: each
-  base letter's rank precedes its aspirated neighbours, so a compound sequences
-  correctly without its own key.
+  then ranks **per character**. Aspirated compounds (base + ھ) are not entries —
+  they are recorded as a reference comment below the tuple — so each base
+  letter's rank precedes its aspirated neighbours, and a compound sequences
+  correctly through its base letter without its own key.
 * The key is a ``(rank_tuple, raw_string)`` pair. The trailing raw string makes
   the order total and deterministic even when two inputs normalize to equal
   ranks, removing any dependence on ``PYTHONHASHSEED``.
@@ -57,35 +57,23 @@ URDU_COLLATION_ORDER: tuple[str, ...] = (
     # --- BE family ---------------------------------------------------------
     # BE (ب)
     "\u0628",
-    # BE + HE DO CHASHMI (بھ) — aspirated
-    "\u0628\u06be",
     # PE (پ)
     "\u067e",
-    # PE + HE DO CHASHMI (پھ) — aspirated
-    "\u067e\u06be",
     # --- TE family ---------------------------------------------------------
     # TE (ت)
     "\u062a",
-    # TE + HE DO CHASHMI (تھ) — aspirated
-    "\u062a\u06be",
     # TA MARBUTA GOAL (ۃ) — relocated into the ta/teh family (CLDR places it
     # in the heh cluster); an orthographic judgement call for this table.
     "\u06c3",
     # TTE (ٹ) — retroflex TE
     "\u0679",
-    # TTE + HE DO CHASHMI (ٹھ) — aspirated retroflex TE
-    "\u0679\u06be",
     # SE (ث) — the "s" of SAHIB, not SEEN
     "\u062b",
     # --- JEEM family -------------------------------------------------------
     # JEEM (ج)
     "\u062c",
-    # JEEM + HE DO CHASHMI (جھ) — aspirated
-    "\u062c\u06be",
     # CHE (چ)
     "\u0686",
-    # CHE + HE DO CHASHMI (چھ) — aspirated
-    "\u0686\u06be",
     # --- HE (central) / KHE -------------------------------------------------
     # HE (ح) — central heh, no dot
     "\u062d",
@@ -94,23 +82,15 @@ URDU_COLLATION_ORDER: tuple[str, ...] = (
     # --- DAL family --------------------------------------------------------
     # DAL (د)
     "\u062f",
-    # DAL + HE DO CHASHMI (دھ) — aspirated
-    "\u062f\u06be",
     # DDAL (ڈ) — retroflex DAL
     "\u0688",
-    # DDAL + HE DO CHASHMI (ڈھ) — aspirated retroflex DAL
-    "\u0688\u06be",
     # ZAL (ذ)
     "\u0630",
     # --- RE family ---------------------------------------------------------
     # RE (ر)
     "\u0631",
-    # RE + HE DO CHASHMI (رھ) — aspirated
-    "\u0631\u06be",
     # RRE (ڑ) — retroflex RE
     "\u0691",
-    # RRE + HE DO CHASHMI (ڑھ) — aspirated retroflex RE
-    "\u0691\u06be",
     # ZE (ز)
     "\u0632",
     # ZHE (ژ)
@@ -142,38 +122,24 @@ URDU_COLLATION_ORDER: tuple[str, ...] = (
     # --- KAF / GAF family --------------------------------------------------
     # KAF (ک) — Urdu/Persian kaf
     "\u06a9",
-    # KAF + HE DO CHASHMI (کھ) — aspirated
-    "\u06a9\u06be",
     # GAF (گ)
     "\u06af",
-    # GAF + HE DO CHASHMI (گھ) — aspirated
-    "\u06af\u06be",
     # --- LAM family --------------------------------------------------------
     # LAM (ل)
     "\u0644",
-    # LAM + HE DO CHASHMI (لھ) — aspirated
-    "\u0644\u06be",
     # --- MEEM family -------------------------------------------------------
     # MEEM (م)
     "\u0645",
-    # MEEM + HE DO CHASHMI (مھ) — aspirated
-    "\u0645\u06be",
     # --- NOON family -------------------------------------------------------
     # NOON (ن)
     "\u0646",
-    # NOON + HE DO CHASHMI (نھ) — aspirated
-    "\u0646\u06be",
     # NOON GHUNNA (ں) — nasalized noon, a child of NOON placed after it
     "\u06ba",
-    # NOON GHUNNA + HE DO CHASHMI (ںھ) — aspirated
-    "\u06ba\u06be",
     # --- WAO family --------------------------------------------------------
     # WAO (و)
     "\u0648",
     # WAO WITH HAMZA ABOVE (ؤ)
     "\u0624",
-    # WAO + HE DO CHASHMI (وھ) — aspirated
-    "\u0648\u06be",
     # --- HE GOAL family ----------------------------------------------------
     # HE GOAL (ہ) — Urdu word-final heh
     "\u06c1",
@@ -188,8 +154,6 @@ URDU_COLLATION_ORDER: tuple[str, ...] = (
     "\u06cc",
     # CHOTI YE WITH HAMZA ABOVE (ئ)
     "\u0626",
-    # CHOTI YE + HE DO CHASHMI (یھ) — aspirated
-    "\u06cc\u06be",
     # --- BARI YE family ----------------------------------------------------
     # BARI YE (ے) — u/aa-form yeh
     "\u06d2",
@@ -197,29 +161,36 @@ URDU_COLLATION_ORDER: tuple[str, ...] = (
     "\u06d3",
 )
 # URDU COLLATION ORDER END
-"""
-The canonical Urdu alphabetical sequence: 64 CLDR ``ur`` core entries with TEH
-MARBUTA GOAL (ۃ) relocated into the ta/teh family. A character's 1-based
-position in this tuple is its collation rank.
 
-Compound digraphs are written as the base letter followed by HE DO CHASHMI
-(ھ, U+06BE); they are listed for completeness, but the per-character rank map
-:data:`_COLLATION_RANK` keys single characters only.
+# Aspirated inventory (reference only — not collation entries): each base letter
+# above forms an aspirated counterpart by adding HE DO CHASHMI (ھ, U+06BE).
+# These are deliberately not ranked as units; an aspirated word sequences through
+# its base letter's rank. In base-letter order:
+#   بھ پھ تھ ٹھ جھ چھ دھ ڈھ رھ ڑھ کھ گھ لھ مھ نھ ںھ وھ یھ
+
+"""
+The canonical Urdu alphabetical sequence: the 46 single-character CLDR ``ur``
+core letters, with TEH MARBUTA GOAL (ۃ) relocated into the ta/teh family. A
+character's 1-based position in this tuple is its collation rank.
+
+Aspirated compounds (a base letter + HE DO CHASHMI, ھ U+06BE) are deliberately
+not entries; they are recorded as the reference comment above and sequence
+through their base letter's rank. Keeping the table to single characters keeps
+the rank map one-to-one with characters.
 """
 
 
 # ******************************************************************************
 # Weight added to the code point of a character outside the collation table, so
-# every unranked character sorts after every ranked one (ranks are 1..64).
+# every unranked character sorts after every ranked one (ranks are 1..46).
 _UNRANKED_BASE: int = 1 << 16
 
-# Character -> rank, derived from URDU_COLLATION_ORDER. Only single-character
-# entries are keyed: the collation key ranks per character, and aspirated
-# compounds order correctly through their base letter's rank (see module doc).
+# Character -> rank, derived from URDU_COLLATION_ORDER. Every entry is a single
+# character (the tuple holds no compounds), so the map is one-to-one with the
+# order; aspirated compounds sequence through their base letter's rank.
 _COLLATION_RANK: dict[str, int] = {
     entry: rank
     for rank, entry in enumerate(URDU_COLLATION_ORDER, start=1)
-    if len(entry) == 1
 }
 """
 Maps each ranked single character to its 1-based position in
