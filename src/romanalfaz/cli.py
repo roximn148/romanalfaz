@@ -16,8 +16,8 @@ operate on such files through a selected normalization method (see
   canonical forms.
 - ``normalize`` rewrites a file in canonical form, summing the frequencies of
   entries that normalize to the same word.
-- ``words`` exports the canonical words of a file, sorted, without
-  frequencies.
+- ``words`` exports the canonical words of a file in Urdu alphabetical order,
+  without frequencies.
 - ``merge`` unions two files, summing the frequencies of shared words.
 - ``subtract`` removes the words of a second file from a first one.
 - ``list`` describes the available normalization methods.
@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from .algorithm import tafseerUrduAr2Rm
+from .collation import collationKey
 from .normalization import NORMALIZATION_METHODS, NormalizationMethod
 
 SEPARATOR = "$"
@@ -424,8 +425,8 @@ def commandNormalize(args: argparse.Namespace) -> int:
 # ******************************************************************************
 def commandWords(args: argparse.Namespace) -> int:
     """
-    Exports the canonical words of a vocabulary file, sorted, without
-    frequencies.
+    Exports the canonical words of a vocabulary file in Urdu alphabetical
+    order, without frequencies.
 
     Args:
         args (argparse.Namespace): The parsed command arguments.
@@ -437,7 +438,12 @@ def commandWords(args: argparse.Namespace) -> int:
     entries, issues = parseSymFile(args.input)
     _reportParseIssues(issues)
 
-    words = sorted({method.normalize(entry.word) for entry in entries} - {""})
+    # Urdu alphabetical order, not code point: collationKey sequences words by
+    # the Urdu alphabet; plain sorted() would misorder letters that interleave.
+    words = sorted(
+        {method.normalize(entry.word) for entry in entries} - {""},
+        key=lambda word: collationKey(word, method.normalize),
+    )
 
     if args.output is None:
         sys.stdout.write("".join(f"{word}\n" for word in words))
@@ -595,7 +601,9 @@ def buildParser() -> argparse.ArgumentParser:
     )
     _addMethodArgument(normalize)
 
-    words = subparsers.add_parser("words", help="export the canonical words, sorted")
+    words = subparsers.add_parser(
+        "words", help="export the canonical words in Urdu alphabetical order"
+    )
     words.add_argument("input", type=Path, help="vocabulary file to read")
     words.add_argument("-o", "--output", type=Path, help="write the words to this file")
     _addMethodArgument(words)

@@ -30,8 +30,8 @@ Command Overview
    or ``--preview``.
 
 ``words FILE``
-   Prints the canonical words, sorted, without frequencies. ``-o`` writes them
-   to a file instead.
+   Prints the canonical words in Urdu alphabetical order, without frequencies.
+   ``-o`` writes them to a file instead.
 
 ``merge FIRST SECOND``
    Unions two files by canonical word. Shared words keep one entry whose
@@ -66,7 +66,7 @@ Write the canonical form to a new file:
 
    $ romanalfaz normalize words.sym -o words.canonical.sym
 
-Export the sorted word list:
+Export the word list in Urdu alphabetical order:
 
 .. code-block:: console
 

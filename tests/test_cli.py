@@ -172,11 +172,13 @@ class TestNormalizeCommand(SymFileFixture):
 
 # ******************************************************************************
 class TestWordsCommand(SymFileFixture):
-    def testPrintsSortedWords(self, symFile, capsys):
-        """Words are printed in code point order without frequencies."""
-        source = symFile("\u06a9\u062a\u0627\u0628$5\n\u0627\u0628$2\n")
+    def testPrintsWordsInUrduAlphabeticalOrder(self, symFile, capsys):
+        """Words are exported in Urdu alphabetical order, not code-point order."""
+        # The two words differ only in the first letter (U+067E vs U+062B):
+        # code point orders U+062B first, Urdu alphabetical order U+067E first.
+        source = symFile("\u067e\u0627$5\n\u062b\u0627$2\n")
         assert main(["words", str(source)]) == 0
-        assert capsys.readouterr().out.splitlines() == ["\u0627\u0628", "\u06a9\u062a\u0627\u0628"]
+        assert capsys.readouterr().out.splitlines() == ["\u067e\u0627", "\u062b\u0627"]
 
     def testDeduplicatesCanonicalForms(self, symFile, capsys):
         """Surface variants of one word produce a single exported word."""

@@ -252,7 +252,7 @@ explicitly.
 | --- | --- |
 | `validate FILE` | Report blank and malformed lines, non-canonical spellings, words that normalize to empty or cannot be romanized, and duplicate canonical forms |
 | `normalize FILE` | Rewrite in canonical form, summing the frequencies of entries that normalize to the same word; requires `-o`, `--in-place`, or `--preview` |
-| `words FILE` | Print the canonical words, sorted, without frequencies (`-o` writes them to a file) |
+| `words FILE` | Print the canonical words in Urdu alphabetical order, without frequencies (`-o` writes them to a file) |
 | `merge FIRST SECOND` | Union two files, summing the frequencies of shared words; requires `-o` |
 | `subtract FIRST SECOND` | Remove the words of `SECOND` from `FIRST`; requires `-o` |
 | `list` | Describe the available normalization methods, their scope, and their pipeline stages |
@@ -267,7 +267,7 @@ romanalfaz normalize words.sym --preview
 # Write the canonical form to a new file
 romanalfaz normalize words.sym -o words.canonical.sym
 
-# Export the sorted word list
+# Export the word list in Urdu alphabetical order
 romanalfaz words words.sym -o words.txt
 
 # Union two lists, then remove a blacklist

@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   Unicode code point, so tied candidates read alphabetically. Extended letters
   (پ ٹ چ ڈ ڑ ک گ…) interleave with their base letters in the output rather than
   sorting above them by code point.
+- The CLI `words` command now exports the canonical word list in Urdu
+  alphabetical order instead of Unicode code-point order.
 
 ## [0.3.0a2] - 2026-12-20
 
