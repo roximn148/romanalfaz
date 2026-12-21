@@ -25,10 +25,9 @@ Design notes:
 * :data:`URDU_COLLATION_ORDER` is the canonical sequence of single characters; a
   character's 1-based position in it *is* its rank.
 * :func:`urduSpellCollationKey` normalizes first (via :func:`romanalfaz.urduspell.normalize`),
-  then ranks **per character**. Aspirated compounds (base + ھ) are not entries —
-  they are recorded as a reference comment below the tuple — so each base
-  letter's rank precedes its aspirated neighbours, and a compound sequences
-  correctly through its base letter without its own key.
+  then ranks **per character**. Aspirated compounds (base + ھ) are not entries,
+  so each base letter's rank precedes its aspirated neighbours, and a compound
+  sequences correctly through its base letter without its own key.
 * The key is a ``(rank_tuple, raw_string)`` pair. The trailing raw string makes
   the order total and deterministic even when two inputs normalize to equal
   ranks, removing any dependence on ``PYTHONHASHSEED``.
@@ -48,7 +47,6 @@ from . import urduspell
 # URDU COLLATION ORDER START
 URDU_COLLATION_ORDER: tuple[str, ...] = (
     # --- ALEF family -------------------------------------------------------
-    # ALIF (ا)
     "\u0627",  # ARABIC LETTER ALEF
     "\u0623",  # ARABIC LETTER ALEF WITH HAMZA ABOVE
     "\u0622",  # ARABIC LETTER ALEF WITH MADDA ABOVE
@@ -113,6 +111,16 @@ URDU_COLLATION_ORDER: tuple[str, ...] = (
     "\u06d3",  # ARABIC LETTER YEH BARREE WITH HAMZA ABOVE
 )
 # URDU COLLATION ORDER END
+
+"""
+The canonical Urdu alphabetical sequence: the 46 single-character CLDR ``ur``
+core letters, with TEH MARBUTA GOAL (ۃ) relocated into the ta/teh family. A
+character's 1-based position in this tuple is its collation rank.
+
+Aspirated compounds (a base letter + HE DO CHASHMI, ھ U+06BE) are deliberately
+not entries; they sequence through their base letter's rank. Keeping the table
+to single characters keeps the rank map one-to-one with characters.
+"""
 
 
 # ******************************************************************************
