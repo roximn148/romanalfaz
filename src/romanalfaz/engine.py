@@ -21,7 +21,7 @@ from symspellpy.editdistance import DistanceAlgorithm, EditDistance
 from symspellpy.suggest_item import SuggestItem
 
 from .algorithm import tafseerUrduAr2Rm, tafseerUrduRm2Rm
-from .collation import collationKey
+from .collation import urduSpellCollationKey
 from .exceptions import DictionaryNotFoundError
 from .urduspell import normalize
 
@@ -994,12 +994,12 @@ class RomanAlfaz:
                 # The tiebreak collates instead of comparing raw code points:
                 # extended letters پ ٹ چ ڈ ڑ ک گ sit above the base letters in
                 # code point but interleave with them alphabetically, so code-
-                # point order misorders tied suggestions. collationKey
+                # point order misorders tied suggestions. urduSpellCollationKey
                 # normalizes first and ends in the raw string, keeping the
                 # order total and independent of PYTHONHASHSEED.
                 tierSuggestions = sorted(
                     tierSuggestions,
-                    key=lambda item: (-item.frequency, collationKey(item.arabic)),
+                    key=lambda item: (-item.frequency, urduSpellCollationKey(item.arabic)),
                 )
             results.append(tierSuggestions)
 

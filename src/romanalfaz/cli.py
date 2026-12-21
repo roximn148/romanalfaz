@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from .algorithm import tafseerUrduAr2Rm
-from .collation import collationKey
+from .collation import urduSpellCollationKey
 from .normalization import NORMALIZATION_METHODS, NormalizationMethod
 
 SEPARATOR = "$"
@@ -438,11 +438,11 @@ def commandWords(args: argparse.Namespace) -> int:
     entries, issues = parseSymFile(args.input)
     _reportParseIssues(issues)
 
-    # Urdu alphabetical order, not code point: collationKey sequences words by
+    # Urdu alphabetical order, not code point: urduSpellCollationKey sequences words by
     # the Urdu alphabet; plain sorted() would misorder letters that interleave.
     words = sorted(
         {method.normalize(entry.word) for entry in entries} - {""},
-        key=lambda word: collationKey(word, method.normalize),
+        key=lambda word: urduSpellCollationKey(word),
     )
 
     if args.output is None:

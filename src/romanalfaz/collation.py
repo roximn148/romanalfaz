@@ -24,7 +24,7 @@ Design notes:
 
 * :data:`URDU_COLLATION_ORDER` is the canonical sequence; a character's 1-based
   position in it *is* its rank.
-* :func:`collationKey` normalizes first (via :func:`romanalfaz.urduspell.normalize`),
+* :func:`urduSpellCollationKey` normalizes first (via :func:`romanalfaz.urduspell.normalize`),
   then ranks **per character**. Aspirated compounds (base + ھ) are listed in the
   order for completeness, but the rank map keys single characters only: each
   base letter's rank precedes its aspirated neighbours, so a compound sequences
@@ -34,9 +34,14 @@ Design notes:
   ranks, removing any dependence on ``PYTHONHASHSEED``.
 """
 
-# ******************************************************************************
-from collections.abc import Callable
+# TODO(registry): Collation here is specialized to the ``urdu-spell``
+# normalization and the Urdu alphabet. A future extension is a registry that
+# maps each canonical form (script + normalization method) to its own
+# (normalize, rank table, key-function) triple, so collation is no longer
+# hardwired to Urdu. Until then, characters outside URDU_COLLATION_ORDER are
+# unranked and sort after every ranked character; see urduSpellCollationKey.
 
+# ******************************************************************************
 from . import urduspell
 
 # ******************************************************************************
@@ -249,43 +254,41 @@ def _charRank(char: str) -> int:
 
 
 # ******************************************************************************
-def collationKey(
-    text: str, normalize: Callable[[str], str] = urduspell.normalize
-) -> tuple[tuple[int, ...], str]:
-    """Builds a sort key that sequences ``text`` by Urdu alphabetical order.
+def urduSpellCollationKey(text: str) -> tuple[tuple[int, ...], str]:
+    """Builds a sort key that sequences arabic-script Urdu text by Urdu
+    alphabetical order.
 
-    The input is first normalized (by default via
-    :func:`romanalfaz.urduspell.normalize`), then each character is weighted by
-    :func:`_charRank`. The result is a 2-tuple ``(rank_tuple, raw_string)``: the
-    rank tuple carries the collation order, and the trailing raw string
-    guarantees a total, deterministic order even when two inputs normalize to
-    equal ranks.
+    Expected input: a string of arabic-script Urdu. The function folds it to
+    canonical form with :func:`romanalfaz.urduspell.normalize` (the
+    ``urdu-spell`` method), then weights each character by :func:`_charRank`.
+    The result is a 2-tuple ``(rank_tuple, raw_string)``: the rank tuple
+    carries the collation order, and the trailing raw string guarantees a
+    total, deterministic order even when two inputs normalize to equal ranks.
 
-    The rank table (:data:`URDU_COLLATION_ORDER`) is the Urdu alphabet. The
-    ``normalize`` argument selects whose canonical form is ranked; supplying a
-    normalization whose canonical form is not arabic-script Urdu would require a
-    rank table of its own.
+    Limitations: collation is specialized to the ``urdu-spell`` canonical form
+    and the Urdu alphabet. Characters outside :data:`URDU_COLLATION_ORDER` (latin
+    letters, digits, punctuation, or any other script) are unranked and sort
+    after every ranked character by code point. A canonical form that is not
+    arabic-script Urdu would need a rank table of its own; see the module-level
+    TODO for the planned collation registry.
 
     Use this as the ``key`` of :func:`sorted` (or of a ``sorted`` tiebreak) to
     order arabic-script Urdu text alphabetically instead of by code point:
 
     Example:
-        >>> from romanalfaz.collation import collationKey
+        >>> from romanalfaz.collation import urduSpellCollationKey
         >>> # Urdu order places PEH (پ) before THEH (ث), though ث has the
         >>> # lower code point.
-        >>> collationKey("\u067e") < collationKey("\u062b")
+        >>> urduSpellCollationKey("\u067e") < urduSpellCollationKey("\u062b")
         True
 
     Args:
-        text (str): The text to collate.
-        normalize (Callable[[str], str]): Normalization applied to ``text``
-            before ranking. Defaults to
-            :func:`romanalfaz.urduspell.normalize`.
+        text (str): The arabic-script Urdu text to collate.
 
     Returns:
         tuple[tuple[int, ...], str]: ``(rank_tuple, raw_string)``, suitable as
         a ``sorted`` key.
     """
-    normalized = normalize(text)
+    normalized = urduspell.normalize(text)
     rankTuple = tuple(_charRank(char) for char in normalized)
     return (rankTuple, text)

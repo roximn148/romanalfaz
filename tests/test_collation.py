@@ -4,7 +4,7 @@
 # LICENSE.txt file in the root directory of this source tree.
 # ******************************************************************************
 
-from romanalfaz.collation import URDU_COLLATION_ORDER, collationKey
+from romanalfaz.collation import URDU_COLLATION_ORDER, urduSpellCollationKey
 
 
 # ******************************************************************************
@@ -29,44 +29,32 @@ class TestCollation:
 
     def testPehPrecedesThehContraryToCodePoint(self):
         """پ (U+067E) ranks before ث (U+062B) in Urdu order; code point reverses."""
-        assert collationKey("\u067e") < collationKey("\u062b")
+        assert urduSpellCollationKey("\u067e") < urduSpellCollationKey("\u062b")
         # The raw code-point order is the opposite, which is the misordering
         # this collation exists to fix.
         assert "\u062b" < "\u067e"
 
     def testTchehPrecedesHahContraryToCodePoint(self):
         """چ (U+0686) ranks before ح (U+062D) in Urdu order; code point reverses."""
-        assert collationKey("\u0686") < collationKey("\u062d")
+        assert urduSpellCollationKey("\u0686") < urduSpellCollationKey("\u062d")
         assert "\u062d" < "\u0686"
 
     def testNormalizationFoldsBeforeRanking(self):
         """A presentation form folds to its base letter before ranking."""
         # PEH ISOLATED FORM (U+FB56) normalizes to PEH (U+067E): same rank.
-        assert collationKey("\ufb56")[0] == collationKey("\u067e")[0]
-
-    def testCollationKeyUsesSuppliedNormalize(self):
-        """The normalize argument replaces the urduspell default when ranking."""
-
-        def foldToPeh(text):
-            return "\u067e"  # PEH, rank 6
-
-        bariYe = "\u06d2"  # BARI YE: rank 63 under the default normalize
-        # The supplied normalize maps the input to PEH, so it is ranked as PEH ...
-        assert collationKey(bariYe, normalize=foldToPeh)[0] == (6,)
-        # ... unlike the default normalize, which keeps BARI YE's own rank.
-        assert collationKey(bariYe)[0] == (63,)
+        assert urduSpellCollationKey("\ufb56")[0] == urduSpellCollationKey("\u067e")[0]
 
     def testKeyEndsInRawStringForTotalOrder(self):
         """The key is a 2-tuple whose last element is the raw input string."""
-        key = collationKey("\u06a9")  # KEHEH ک
+        key = urduSpellCollationKey("\u06a9")  # KEHEH ک
         assert isinstance(key, tuple)
         assert len(key) == 2
         assert key[1] == "\u06a9"
 
     def testEqualRankTiesBreakByRawString(self):
         """Two inputs that normalize alike stay totally ordered by raw string."""
-        isolated = collationKey("\ufb56")  # PEH ISOLATED FORM
-        base = collationKey("\u067e")  # PEH
+        isolated = urduSpellCollationKey("\ufb56")  # PEH ISOLATED FORM
+        base = urduSpellCollationKey("\u067e")  # PEH
         assert isolated[0] == base[0]  # equal rank tuples after normalization
         assert isolated != base  # distinct keys: raw strings differ
         assert base < isolated  # U+067E < U+FB56 decides the tie
@@ -79,13 +67,13 @@ class TestCollation:
         must sort after. Digits and punctuation would not work here: normalize
         strips them.
         """
-        assert collationKey("\u06d2") < collationKey("z")
+        assert urduSpellCollationKey("\u06d2") < urduSpellCollationKey("z")
 
     def testUnrankedCharactersKeepCodePointOrderAmongThemselves(self):
         """Unranked characters fall back to code-point order between themselves."""
-        assert collationKey("a") < collationKey("z")
+        assert urduSpellCollationKey("a") < urduSpellCollationKey("z")
 
     def testEmptyStringSortsFirst(self):
         """The empty string normalizes to no ranks and sorts before any letter."""
-        assert collationKey("") == ((), "")
-        assert collationKey("") < collationKey("\u0627")  # empty < ALIF
+        assert urduSpellCollationKey("") == ((), "")
+        assert urduSpellCollationKey("") < urduSpellCollationKey("\u0627")  # empty < ALIF
