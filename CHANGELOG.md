@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [0.3.0a3] - 2026-12-21
+
 ### Changed
 - Frequency ties in `suggest()`'s arabic-script output are now ordered by the
   Urdu alphabetical sequence (a CLDR `ur`-based rank-map collation) instead of
