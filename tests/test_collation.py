@@ -58,3 +58,22 @@ class TestCollation:
         assert isolated[0] == base[0]  # equal rank tuples after normalization
         assert isolated != base  # distinct keys: raw strings differ
         assert base < isolated  # U+067E < U+FB56 decides the tie
+
+    def testUnrankedCharactersSortAfterAllRanked(self):
+        """A character outside the table weighs after every ranked letter.
+
+        ے (U+06D2, BARI YE) is the last letter that does not fold (ۓ, U+06D3,
+        folds into it); latin 'z' survives normalization but is unranked, so it
+        must sort after. Digits and punctuation would not work here: normalize
+        strips them.
+        """
+        assert collationKey("\u06d2") < collationKey("z")
+
+    def testUnrankedCharactersKeepCodePointOrderAmongThemselves(self):
+        """Unranked characters fall back to code-point order between themselves."""
+        assert collationKey("a") < collationKey("z")
+
+    def testEmptyStringSortsFirst(self):
+        """The empty string normalizes to no ranks and sorts before any letter."""
+        assert collationKey("") == ((), "")
+        assert collationKey("") < collationKey("\u0627")  # empty < ALIF
