@@ -35,7 +35,9 @@ Design notes:
 """
 
 # ******************************************************************************
-from .urduspell import normalize
+from collections.abc import Callable
+
+from . import urduspell
 
 # ******************************************************************************
 # URDU COLLATION ORDER START
@@ -247,14 +249,22 @@ def _charRank(char: str) -> int:
 
 
 # ******************************************************************************
-def collationKey(text: str) -> tuple[tuple[int, ...], str]:
+def collationKey(
+    text: str, normalize: Callable[[str], str] = urduspell.normalize
+) -> tuple[tuple[int, ...], str]:
     """Builds a sort key that sequences ``text`` by Urdu alphabetical order.
 
-    The input is first normalized (via :func:`romanalfaz.urduspell.normalize`),
-    then each character is weighted by :func:`_charRank`. The result is a
-    2-tuple ``(rank_tuple, raw_string)``: the rank tuple carries the collation
-    order, and the trailing raw string guarantees a total, deterministic order
-    even when two inputs normalize to equal ranks.
+    The input is first normalized (by default via
+    :func:`romanalfaz.urduspell.normalize`), then each character is weighted by
+    :func:`_charRank`. The result is a 2-tuple ``(rank_tuple, raw_string)``: the
+    rank tuple carries the collation order, and the trailing raw string
+    guarantees a total, deterministic order even when two inputs normalize to
+    equal ranks.
+
+    The rank table (:data:`URDU_COLLATION_ORDER`) is the Urdu alphabet. The
+    ``normalize`` argument selects whose canonical form is ranked; supplying a
+    normalization whose canonical form is not arabic-script Urdu would require a
+    rank table of its own.
 
     Use this as the ``key`` of :func:`sorted` (or of a ``sorted`` tiebreak) to
     order arabic-script Urdu text alphabetically instead of by code point:
@@ -268,6 +278,9 @@ def collationKey(text: str) -> tuple[tuple[int, ...], str]:
 
     Args:
         text (str): The text to collate.
+        normalize (Callable[[str], str]): Normalization applied to ``text``
+            before ranking. Defaults to
+            :func:`romanalfaz.urduspell.normalize`.
 
     Returns:
         tuple[tuple[int, ...], str]: ``(rank_tuple, raw_string)``, suitable as

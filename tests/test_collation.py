@@ -44,6 +44,18 @@ class TestCollation:
         # PEH ISOLATED FORM (U+FB56) normalizes to PEH (U+067E): same rank.
         assert collationKey("\ufb56")[0] == collationKey("\u067e")[0]
 
+    def testCollationKeyUsesSuppliedNormalize(self):
+        """The normalize argument replaces the urduspell default when ranking."""
+
+        def foldToPeh(text):
+            return "\u067e"  # PEH, rank 6
+
+        bariYe = "\u06d2"  # BARI YE: rank 63 under the default normalize
+        # The supplied normalize maps the input to PEH, so it is ranked as PEH ...
+        assert collationKey(bariYe, normalize=foldToPeh)[0] == (6,)
+        # ... unlike the default normalize, which keeps BARI YE's own rank.
+        assert collationKey(bariYe)[0] == (63,)
+
     def testKeyEndsInRawStringForTotalOrder(self):
         """The key is a 2-tuple whose last element is the raw input string."""
         key = collationKey("\u06a9")  # KEHEH ک
