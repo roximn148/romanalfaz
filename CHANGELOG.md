@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Changed
+- Frequency ties in `suggest()`'s arabic-script output are now ordered by the
+  Urdu alphabetical sequence (a CLDR `ur`-based rank-map collation) instead of
+  Unicode code point, so tied candidates read alphabetically. Extended letters
+  (پ ٹ چ ڈ ڑ ک گ…) interleave with their base letters in the output rather than
+  sorting above them by code point.
+
 ## [0.3.0a2] - 2026-12-20
 
 ### Added

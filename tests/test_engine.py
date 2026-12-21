@@ -848,6 +848,24 @@ class TestRomanAlfaz:
             Suggestion(arabic="کتاب", encodedRoman="KTAB", frequency=10)
         ]
 
+    def testSuggestOrdersTiedArabicSuggestionsAlphabetically(self):
+        """Tied-frequency arabic suggestions order by the Urdu alphabet.
+
+        پا (PEH+ALEF) and ثا (THEH+ALEF) share frequency 5, and the query تا
+        is one substitution from each, so both land in the one-edit tier tied
+        on frequency. Code point puts ثا first (U+062B < U+067E), but Urdu
+        alphabetical order puts پا first (PEH ranks 6, THEH ranks 13). The
+        collation tiebreak must yield the Urdu order.
+        """
+        ra = RomanAlfaz([Vocabulary({"پا": 5, "ثا": 5})])
+
+        _, oneEdit, _ = ra.suggest("تا", script=Script.ARABIC)
+
+        assert oneEdit == [
+            Suggestion(arabic="پا", encodedRoman="PA", frequency=5),
+            Suggestion(arabic="ثا", encodedRoman="SA", frequency=5),
+        ]
+
     def testSuggestWrongScriptInputYieldsEmpty(self):
         """Input in the other script yields empty tiers instead of an error."""
         ra = RomanAlfaz([Vocabulary({"کتاب": 10})])

@@ -21,6 +21,7 @@ from symspellpy.editdistance import DistanceAlgorithm, EditDistance
 from symspellpy.suggest_item import SuggestItem
 
 from .algorithm import tafseerUrduAr2Rm, tafseerUrduRm2Rm
+from .collation import collationKey
 from .exceptions import DictionaryNotFoundError
 from .urduspell import normalize
 
@@ -985,18 +986,20 @@ class RomanAlfaz:
                         self, sg.term, sg.count
                     )
                 ]
-                # Sort by frequency descending, breaking ties by arabic script so the
-                # order cannot depend on the set-iteration order of the homonym
-                # expansion above, which follows PYTHONHASHSEED.
+                # Sort by frequency descending, breaking ties by the Urdu
+                # alphabetical sequence so the order cannot depend on the
+                # set-iteration order of the homonym expansion above, which
+                # follows PYTHONHASHSEED.
                 #
-                # NOTE (probable future enhancement): the arabic tiebreak sorts by
-                # Unicode code point, not Urdu alphabetical order. Extended letters
-                # پ ٹ چ ڈ ڑ ک گ ... sit above the base letters in code point but
-                # interleave with them alphabetically. Harmless here, since the key is
-                # only a determinism anchor, but if tied suggestions must read
-                # alphabetically, use a rank-map collation (letter -> index) instead.
+                # The tiebreak collates instead of comparing raw code points:
+                # extended letters پ ٹ چ ڈ ڑ ک گ sit above the base letters in
+                # code point but interleave with them alphabetically, so code-
+                # point order misorders tied suggestions. collationKey
+                # normalizes first and ends in the raw string, keeping the
+                # order total and independent of PYTHONHASHSEED.
                 tierSuggestions = sorted(
-                    tierSuggestions, key=lambda item: (-item.frequency, item.arabic)
+                    tierSuggestions,
+                    key=lambda item: (-item.frequency, collationKey(item.arabic)),
                 )
             results.append(tierSuggestions)
 

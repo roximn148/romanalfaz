@@ -18,6 +18,7 @@ The package exposes a single public entry point: the `RomanAlfaz` class.
   - `algorithm.py` — Tafseer transliteration rules (`tafseerUrduRm2Rm`, `tafseerUrduAr2Rm`) and permutation helpers
   - `normalization.py` — registry of the normalization methods
   - `urduspell.py` — UrduSpell `normalize` pipeline (variant folding, ligatures, cross-lingual substitution)
+  - `collation.py` — Urdu alphabetical collation key (CLDR `ur` rank map) used to break ties in `suggest()` ordering
   - `cli.py` — CLI for SymSpell vocabulary files (`python -m romanalfaz`)
   - `exceptions.py` — exception hierarchy
   - `UrduWords5k.sym` — data, not code: bundled baseline vocabulary (CLE 5000-word frequency list), SymSpell format `word$frequency`, one entry per line
