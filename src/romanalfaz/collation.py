@@ -48,136 +48,71 @@ from . import urduspell
 # URDU COLLATION ORDER START
 URDU_COLLATION_ORDER: tuple[str, ...] = (
     # --- ALEF family -------------------------------------------------------
-    # ALIF (ا) — the anchor of the sequence
-    "\u0627",
-    # ALIF WITH HAMZA ABOVE (أ)
-    "\u0623",
-    # ALIF MADDA (آ)
-    "\u0622",
+    # ALIF (ا)
+    "\u0627",  # ARABIC LETTER ALEF
+    "\u0623",  # ARABIC LETTER ALEF WITH HAMZA ABOVE
+    "\u0622",  # ARABIC LETTER ALEF WITH MADDA ABOVE
     # --- BE family ---------------------------------------------------------
-    # BE (ب)
-    "\u0628",
-    # PE (پ)
-    "\u067e",
-    # --- TE family ---------------------------------------------------------
-    # TE (ت)
-    "\u062a",
+    "\u0628",  # ARABIC LETTER BEH
+    "\u067e",  # ARABIC LETTER PEH
+    "\u062a",  # ARABIC LETTER TEH
     # TA MARBUTA GOAL (ۃ) — relocated into the ta/teh family (CLDR places it
     # in the heh cluster); an orthographic judgement call for this table.
-    "\u06c3",
-    # TTE (ٹ) — retroflex TE
-    "\u0679",
-    # SE (ث) — the "s" of SAHIB, not SEEN
-    "\u062b",
+    "\u06c3",  # ARABIC LETTER TEH MARBUTA GOAL
+    "\u0679",  # ARABIC LETTER TTEH
+    "\u062b",  # ARABIC LETTER THEH
     # --- JEEM family -------------------------------------------------------
-    # JEEM (ج)
-    "\u062c",
-    # CHE (چ)
-    "\u0686",
-    # --- HE (central) / KHE -------------------------------------------------
-    # HE (ح) — central heh, no dot
-    "\u062d",
-    # KHE (خ)
-    "\u062e",
+    "\u062c",  # ARABIC LETTER JEEM
+    "\u0686",  # ARABIC LETTER TCHEH
+    "\u062d",  # ARABIC LETTER HAH
+    "\u062e",  # ARABIC LETTER KHAH
     # --- DAL family --------------------------------------------------------
-    # DAL (د)
-    "\u062f",
-    # DDAL (ڈ) — retroflex DAL
-    "\u0688",
-    # ZAL (ذ)
-    "\u0630",
+    "\u062f",  # ARABIC LETTER DAL
+    "\u0688",  # ARABIC LETTER DDAL
+    "\u0630",  # ARABIC LETTER THAL
     # --- RE family ---------------------------------------------------------
-    # RE (ر)
-    "\u0631",
-    # RRE (ڑ) — retroflex RE
-    "\u0691",
-    # ZE (ز)
-    "\u0632",
-    # ZHE (ژ)
-    "\u0698",
+    "\u0631",  # ARABIC LETTER REH
+    "\u0691",  # ARABIC LETTER RREH
+    "\u0632",  # ARABIC LETTER ZAIN
+    "\u0698",  # ARABIC LETTER JEH
     # --- SEEN / SHEEN ------------------------------------------------------
-    # SEEN (س)
-    "\u0633",
-    # SHEEN (ش)
-    "\u0634",
-    # --- emphatic SAD / DAD ------------------------------------------------
-    # SUAD (ص)
-    "\u0635",
-    # ZUAD (ض)
-    "\u0636",
-    # --- emphatic TAH / ZAH ------------------------------------------------
-    # TO'E (ط)
-    "\u0637",
-    # ZO'E (ظ)
-    "\u0638",
+    "\u0633",  # ARABIC LETTER SEEN
+    "\u0634",  # ARABIC LETTER SHEEN
+    # --- SAD / DAD ---------------------------------------------------------
+    "\u0635",  # ARABIC LETTER SAD
+    "\u0636",  # ARABIC LETTER DAD
+    # --- TAH / ZAH ---------------------------------------------------------
+    "\u0637",  # ARABIC LETTER TAH
+    "\u0638",  # ARABIC LETTER ZAH
     # --- AIN / GHAIN -------------------------------------------------------
-    # AIN (ع)
-    "\u0639",
-    # GHAIN (غ)
-    "\u063a",
-    # FE (ف)
-    "\u0641",
-    # QAF (ق)
-    "\u0642",
-    # --- KAF / GAF family --------------------------------------------------
-    # KAF (ک) — Urdu/Persian kaf
-    "\u06a9",
-    # GAF (گ)
-    "\u06af",
-    # --- LAM family --------------------------------------------------------
-    # LAM (ل)
-    "\u0644",
-    # --- MEEM family -------------------------------------------------------
-    # MEEM (م)
-    "\u0645",
-    # --- NOON family -------------------------------------------------------
-    # NOON (ن)
-    "\u0646",
+    "\u0639",  # ARABIC LETTER AIN
+    "\u063a",  # ARABIC LETTER GHAIN
+    # --- FE / KAF /GHAF ----------------------------------------------------
+    "\u0641",  # ARABIC LETTER FEH
+    "\u0642",  # ARABIC LETTER QAF
+    "\u06a9",  # ARABIC LETTER KEHEH
+    "\u06af",  # ARABIC LETTER GAF
+    # --- LAM / MEEM / NOON -------------------------------------------------
+    "\u0644",  # ARABIC LETTER LAM
+    "\u0645",  # ARABIC LETTER MEEM
+    "\u0646",  # ARABIC LETTER NOON
     # NOON GHUNNA (ں) — nasalized noon, a child of NOON placed after it
-    "\u06ba",
-    # --- WAO family --------------------------------------------------------
-    # WAO (و)
-    "\u0648",
-    # WAO WITH HAMZA ABOVE (ؤ)
-    "\u0624",
-    # --- HE GOAL family ----------------------------------------------------
-    # HE GOAL (ہ) — Urdu word-final heh
-    "\u06c1",
-    # HE GOAL WITH HAMZA ABOVE (ۂ)
-    "\u06c2",
-    # HE DO CHASHMI (ھ) — the aspirating heh, standalone
-    "\u06be",
-    # HAMZA (ء) — standalone glottal stop
-    "\u0621",
-    # --- CHOTI YE family ---------------------------------------------------
-    # CHOTI YE (ی) — i-form yeh
-    "\u06cc",
-    # CHOTI YE WITH HAMZA ABOVE (ئ)
-    "\u0626",
-    # --- BARI YE family ----------------------------------------------------
-    # BARI YE (ے) — u/aa-form yeh
-    "\u06d2",
-    # BARI YE WITH HAMZA ABOVE (ۓ)
-    "\u06d3",
+    "\u06ba",  # ARABIC LETTER NOON GHUNNA
+    # --- WAO / HEH / HAMZA -------------------------------------------------
+    "\u0648",  # ARABIC LETTER WAW
+    "\u0624",  # ARABIC LETTER WAW WITH HAMZA ABOVE
+    "\u06c1",  # ARABIC LETTER HEH GOAL
+    "\u06c2",  # ARABIC LETTER HEH GOAL WITH HAMZA ABOVE
+    "\u06be",  # ARABIC LETTER HEH DOACHASHMEE
+    # HAMZA (ء) — Standalone
+    "\u0621",  # ARABIC LETTER HAMZA
+    # --- YE family --------------------------------------------------------
+    "\u06cc",  # ARABIC LETTER FARSI YEH
+    "\u0626",  # ARABIC LETTER YEH WITH HAMZA ABOVE
+    "\u06d2",  # ARABIC LETTER YEH BARREE
+    "\u06d3",  # ARABIC LETTER YEH BARREE WITH HAMZA ABOVE
 )
 # URDU COLLATION ORDER END
-
-# Aspirated inventory (reference only — not collation entries): each base letter
-# above forms an aspirated counterpart by adding HE DO CHASHMI (ھ, U+06BE).
-# These are deliberately not ranked as units; an aspirated word sequences through
-# its base letter's rank. In base-letter order:
-#   بھ پھ تھ ٹھ جھ چھ دھ ڈھ رھ ڑھ کھ گھ لھ مھ نھ ںھ وھ یھ
-
-"""
-The canonical Urdu alphabetical sequence: the 46 single-character CLDR ``ur``
-core letters, with TEH MARBUTA GOAL (ۃ) relocated into the ta/teh family. A
-character's 1-based position in this tuple is its collation rank.
-
-Aspirated compounds (a base letter + HE DO CHASHMI, ھ U+06BE) are deliberately
-not entries; they are recorded as the reference comment above and sequence
-through their base letter's rank. Keeping the table to single characters keeps
-the rank map one-to-one with characters.
-"""
 
 
 # ******************************************************************************
@@ -189,8 +124,7 @@ _UNRANKED_BASE: int = 1 << 16
 # character (the tuple holds no compounds), so the map is one-to-one with the
 # order; aspirated compounds sequence through their base letter's rank.
 _COLLATION_RANK: dict[str, int] = {
-    entry: rank
-    for rank, entry in enumerate(URDU_COLLATION_ORDER, start=1)
+    entry: rank for rank, entry in enumerate(URDU_COLLATION_ORDER, start=1)
 }
 """
 Maps each ranked single character to its 1-based position in
