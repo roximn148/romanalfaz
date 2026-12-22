@@ -25,6 +25,7 @@ from romanalfaz._indexartifact import (
     readHeader,
     serializeDefaultIndex,
 )
+from romanalfaz.engine import Vocabulary, _getDefaultWordsFilename
 
 _FIXTURE_SYM = b"fixture-sym"
 
@@ -270,3 +271,33 @@ class TestDefaultArtifactAccess:
 
         assert state is not None
         assert state.romanBlob == pickle.dumps({"KTAB": 10})
+
+
+# ******************************************************************************
+class TestBundledArtifact:
+    """The bundled DefaultIndex.raif stays in sync with the bundled vocabulary."""
+
+    def testBundledArtifactMatchesBundledSym(self) -> None:
+        """The bundled artifact's header hashes the bundled .sym file.
+
+        Catches: editing UrduWords5k.sym without regenerating the artifact —
+        a stale index would then be rejected at runtime, silently losing the
+        cold-start fast path. Header-only parse keeps this test fast.
+        """
+        symBytes = Path(_getDefaultWordsFilename()).read_bytes()
+        header = readHeader(defaultArtifactPath().read_bytes())
+
+        assert header is not None
+        assert header["format"] == FORMAT_VERSION
+        assert header["symSha256"] == hashlib.sha256(symBytes).hexdigest()
+
+    def testBundledArtifactWordCountMatchesVocabulary(self) -> None:
+        """The artifact's diagnostic word count matches the bundled vocabulary.
+
+        Catches: regeneration from a truncated or partial vocabulary file.
+        """
+        vocab = Vocabulary.load(_getDefaultWordsFilename())
+        header = readHeader(defaultArtifactPath().read_bytes())
+
+        assert header is not None
+        assert header["wordCount"] == len(vocab.counter)
