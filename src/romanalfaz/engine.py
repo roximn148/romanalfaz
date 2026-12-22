@@ -108,9 +108,7 @@ class _FastDamerauOsaComparer(AbstractDistanceComparer):
     import is unconditional. The algorithm and its results are unchanged.
     """
 
-    def distance(
-        self, string_1: str | None, string_2: str | None, max_distance: int
-    ) -> int:
+    def distance(self, string_1: str | None, string_2: str | None, max_distance: int) -> int:
         """Computes the Damerau-Levenshtein optimal string alignment edit
         distance between two strings.
 
@@ -495,7 +493,7 @@ def _insertMissingSpaces(phrase: str, segments: list[str]) -> str | None:
         # digits, marks) belong to the word they follow, so the boundary lands
         # after them: "میں،نے" segments as "میں، نے".
         while end < len(phrase) and not phrase[end].isspace():
-            if len(normalize(phrase[start:end + 1])) != len(segment):
+            if len(normalize(phrase[start : end + 1])) != len(segment):
                 break
             end += 1
 
@@ -539,11 +537,13 @@ def _prepareRomanPathway(ra: "RomanAlfaz", word: str) -> list[str]:
     return list(tafseerUrduRm2Rm(word))
 
 
+# ******************************************************************************
 def _romanPathwayEngine(ra: "RomanAlfaz") -> SymSpell:
     """Selects the encoded-roman dictionary."""
     return ra.romanUrduSymSpell
 
 
+# ******************************************************************************
 def _expandRomanPathway(ra: "RomanAlfaz", term: str, count: int) -> list[tuple[str, str, int]]:
     """Restores every stored arabic spelling behind a matched roman key.
 
@@ -555,6 +555,7 @@ def _expandRomanPathway(ra: "RomanAlfaz", term: str, count: int) -> list[tuple[s
     return [(arWord, term, fr) for (arWord, fr) in ra._reverseMapping.get(term, set())]
 
 
+# ******************************************************************************
 def _prepareArabicPathway(ra: "RomanAlfaz", word: str) -> list[str]:
     """Normalizes arabic-script input into its single dictionary key.
 
@@ -566,11 +567,13 @@ def _prepareArabicPathway(ra: "RomanAlfaz", word: str) -> list[str]:
     return [normalizedWord] if normalizedWord else []
 
 
+# ******************************************************************************
 def _arabicPathwayEngine(ra: "RomanAlfaz") -> SymSpell:
     """Selects the normalized arabic dictionary."""
     return ra.arabicUrduSymSpell
 
 
+# ******************************************************************************
 def _expandArabicPathway(ra: "RomanAlfaz", term: str, count: int) -> list[tuple[str, str, int]]:
     """Returns the matched arabic key as the result word.
 
@@ -650,17 +653,13 @@ class RomanAlfaz:
                 empty list yields an engine with no vocabularies.
         """
         # Initialize the underlying SymSpell engine used for edit-distance algorithms.
-        self.romanUrduSymSpell = SymSpell(
-            distance_comparer=_newEditDistance()
-        )
+        self.romanUrduSymSpell = SymSpell(distance_comparer=_newEditDistance())
 
         # Initialize the second SymSpell engine, keyed by the normalized
         # arabic-script words of the aggregate vocabulary, which backs
         # wordSegmentation. _recompileLookup rebuilds it alongside
         # self.romanUrduSymSpell.
-        self.arabicUrduSymSpell = SymSpell(
-            distance_comparer=_newEditDistance()
-        )
+        self.arabicUrduSymSpell = SymSpell(distance_comparer=_newEditDistance())
 
         # Create a many-to-many mapping structure (specifically, a dictionary of sets)
         # designed to handle cases where multiple arabic-script words might share
@@ -876,9 +875,7 @@ class RomanAlfaz:
         # so a failed build leaves the previously compiled state intact
         # (dead records are discarded wholesale when the fresh engines commit).
         freshSymSpell = SymSpell(distance_comparer=_newEditDistance())
-        freshArabicSymSpell = SymSpell(
-            distance_comparer=_newEditDistance()
-        )
+        freshArabicSymSpell = SymSpell(distance_comparer=_newEditDistance())
         freshReverseMapping: defaultdict[str, set[tuple[str, int]]] = defaultdict(set)
         freshMinRomanWordLength: int | None = None
         freshMaxRomanWordLength: int | None = None
@@ -1080,9 +1077,7 @@ class RomanAlfaz:
 
         # ------------------------------------------------------------------
         def getSuggestionsTier(
-            suggestions: list[
-                tuple[list[SuggestItem], list[SuggestItem], list[SuggestItem]]
-            ],
+            suggestions: list[tuple[list[SuggestItem], list[SuggestItem], list[SuggestItem]]],
             tier: int,
             atmost: int | None = None,
         ):
@@ -1127,16 +1122,12 @@ class RomanAlfaz:
         # Process the three tiers
         results = []
         for tier in (0, 1, 2):
-            tierSuggestions = getSuggestionsTier(
-                suggestionsList, tier=tier, atmost=maxPredictions
-            )
+            tierSuggestions = getSuggestionsTier(suggestionsList, tier=tier, atmost=maxPredictions)
             if tierSuggestions:
                 tierSuggestions = [
                     Suggestion(arabic, encodedRoman, frequency)
                     for sg in tierSuggestions
-                    for (arabic, encodedRoman, frequency) in pathway.expand(
-                        self, sg.term, sg.count
-                    )
+                    for (arabic, encodedRoman, frequency) in pathway.expand(self, sg.term, sg.count)
                 ]
                 # Sort by frequency descending, breaking ties by the Urdu
                 # alphabetical sequence so the order cannot depend on the
