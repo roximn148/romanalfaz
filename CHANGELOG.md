@@ -7,7 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Added
+- Bundled precompiled default index (`DefaultIndex.raif`): the default-engine
+  cold start loads it instead of rebuilding (~117 ms → ~50 ms at 5k; expected
+  ~5–6× at the planned 100k scale — the 100k figure is an estimate from the
+  scaling probe, not a measurement of this feature). New `build-index` CLI
+  command; regenerate after any `.sym` change (guard test enforces).
+
 ### Changed
+- Cold start falls back silently to a full rebuild if the artifact is
+  missing or invalid. No observable behavior change otherwise.
 - `suggest()` is faster on repeated lookups: its hot-path helpers
   `urduspell.normalize` and `collation.urduSpellCollationKey` are now memoized,
   and the fast Damerau-Osa comparer imports `editdistpy` once at module load

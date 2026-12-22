@@ -22,7 +22,7 @@ from symspellpy.abstract_distance_comparer import AbstractDistanceComparer
 from symspellpy.editdistance import DistanceAlgorithm, EditDistance
 from symspellpy.suggest_item import SuggestItem
 
-from ._indexartifact import serializeDefaultIndex
+from ._indexartifact import loadDefaultIndex, serializeDefaultIndex
 from .algorithm import tafseerUrduAr2Rm, tafseerUrduRm2Rm
 from .collation import urduSpellCollationKey
 from .exceptions import DictionaryNotFoundError
@@ -638,7 +638,10 @@ class RomanAlfaz:
 
         Sets up the underlying SymSpell fuzzy logic core, initializes the
         structural reverse-mapping lookup, and hooks into any provided source
-        vocabularies to kick off the baseline index compilation.
+        vocabularies to kick off the baseline index compilation. The default
+        wordlist path first tries the bundled precompiled index artifact; any
+        artifact problem degrades silently to a full rebuild, so the default
+        cold start is faster without changing behavior.
 
         Args:
             vocabularies (list[Vocabulary] | None): An optional collection of
@@ -694,14 +697,15 @@ class RomanAlfaz:
         else:
             # Fallback behavior when no specific vocabularies are passed:
             # attempt to resolve and initialize using the default wordlist source.
-            # addVocabulary triggers the initial state compilation, so no
-            # separate baseline rebuild is needed here.
             try:
                 vocab = Vocabulary.load(_getDefaultWordsFilename())
             except (OSError, ValueError) as e:
                 raise DictionaryNotFoundError(e) from e
             else:
-                self.addVocabulary(vocab)
+                # Prefer the bundled precompiled index; any artifact problem
+                # degrades silently to the full rebuild via addVocabulary.
+                if not self._installDefaultArtifact(vocab):
+                    self.addVocabulary(vocab)
 
     # **************************************************************************
     @property
@@ -733,7 +737,9 @@ class RomanAlfaz:
 
         This method attaches the RomanAlfaz compilation manager as a listener
         to the target vocabulary. Any future mutations to that vocabulary
-        will automatically trigger a lookup engine rebuild.
+        will automatically trigger a lookup engine rebuild. Tracking and
+        callback registration are factored into the private ``_attachVocabulary``
+        (attach without rebuilding); this method adds the initial rebuild on top.
 
         Args:
             vocab (Vocabulary): The vocabulary instance to start monitoring.
@@ -746,6 +752,22 @@ class RomanAlfaz:
             Vocabulary built in bulk costs a single rebuild. The engine
             handles infrequent single additions without issue.
         """
+        self._attachVocabulary(vocab)
+        # Instantly rebuild the engines to reflect the newly injected dataset.
+        self._recompileLookup()
+
+    # **************************************************************************
+    def _attachVocabulary(self, vocab: Vocabulary) -> None:
+        """Tracks ``vocab`` and subscribes its change callbacks, without rebuilding.
+
+        Factored out of :py:meth:`addVocabulary` so the bundled-artifact
+        install path can attach the default vocabulary before committing
+        precompiled state: that cold start must not pay for a rebuild whose
+        result it is about to replace.
+
+        Args:
+            vocab (Vocabulary): The vocabulary instance to start monitoring.
+        """
         # Guard clause: Prevent duplicate registrations which would cause
         # identical data to be counted twice during aggregation.
         if vocab not in self._vocabularies:
@@ -753,8 +775,46 @@ class RomanAlfaz:
             # Register the internal recompile method as a change listener callback.
             # When the vocabulary changes, it calls this function automatically.
             vocab.onChangeCallbacks.append(self._recompileLookup)
-            # Instantly rebuild the engines to reflect the newly injected dataset.
-            self._recompileLookup()
+
+    # **************************************************************************
+    def _installDefaultArtifact(self, vocab: Vocabulary) -> bool:
+        """Installs the bundled precompiled index for ``vocab``, if usable.
+
+        Loads the RAIF artifact for the default vocabulary and, on a hit,
+        commits both symspellpy dictionaries, the reverse mapping, and the
+        roman length statistics atomically, then attaches ``vocab`` without
+        a rebuild. Any artifact problem (missing file, stale source hash,
+        corrupt payload) returns ``False`` so the caller can fall back to
+        the full rebuild; this method never raises for artifact failures.
+
+        Args:
+            vocab (Vocabulary): The default vocabulary to attach on success.
+
+        Returns:
+            bool: ``True`` when the artifact state was installed; ``False``
+            when the caller must rebuild from scratch.
+        """
+        state = loadDefaultIndex(Path(_getDefaultWordsFilename()))
+        if state is None:
+            return False
+        try:
+            freshRoman = SymSpell(distance_comparer=_newEditDistance())
+            freshArabic = SymSpell(distance_comparer=_newEditDistance())
+            if not freshRoman.load_pickle(state.romanBlob, from_bytes=True):
+                return False
+            if not freshArabic.load_pickle(state.arabicBlob, from_bytes=True):
+                return False
+        except Exception:
+            # Any artifact failure degrades to the rebuild path: the default
+            # cold start must never break because of the artifact.
+            return False
+        self._attachVocabulary(vocab)
+        self.romanUrduSymSpell = freshRoman
+        self.arabicUrduSymSpell = freshArabic
+        self._reverseMapping = state.reverseMapping
+        self.minRomanWordLength = state.minRomanWordLength
+        self.maxRomanWordLength = state.maxRomanWordLength
+        return True
 
     # **************************************************************************
     def removeVocabulary(self, vocab: Vocabulary) -> None:

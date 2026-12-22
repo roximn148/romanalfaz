@@ -22,6 +22,8 @@ The package exposes a single public entry point: the `RomanAlfaz` class.
   - `cli.py` — CLI for SymSpell vocabulary files (`python -m romanalfaz`)
   - `exceptions.py` — exception hierarchy
   - `UrduWords5k.sym` — data, not code: bundled baseline vocabulary (CLE 5000-word frequency list), SymSpell format `word$frequency`, one entry per line
+  - `_indexartifact.py` — RAIF container for the precompiled default index (magic + JSON header with the source `.sym` SHA-256 + gzip(pickle) payload); `serializeDefaultIndex` and the `loadDefaultIndex` seam used by the engine, private to the package
+  - `DefaultIndex.raif` — data, not code: bundled precompiled default index, generated — never hand-edited; regenerate with `uv run romanalfaz build-index src/romanalfaz/UrduWords5k.sym -o src/romanalfaz/DefaultIndex.raif` after any `UrduWords5k.sym` change — the suite's guard test fails on a stale source hash
 - `tests/` — pytest suite, one file per source module
 - `docs/` — Sphinx documentation (ReadTheDocs theme); `docs/tafseer.ipynb` is rendered into the docs via myst-nb
 - `pyproject.toml` — metadata, dependencies, version; `uv.lock` — lockfile

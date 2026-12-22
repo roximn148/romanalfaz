@@ -8,12 +8,13 @@ import json
 import os
 import subprocess
 import sys
+from collections import defaultdict
 from pathlib import Path
 from unittest.mock import mock_open, patch
 
 import pytest
 
-from romanalfaz._indexartifact import MAGIC, loadArtifact, readHeader
+from romanalfaz._indexartifact import MAGIC, _IndexArtifact, loadArtifact, readHeader
 from romanalfaz.engine import (
     RomanAlfaz,
     Script,
@@ -21,10 +22,11 @@ from romanalfaz.engine import (
     Vocabulary,
     _buildDefaultIndexArtifact,
     _getDefaultWordsFilename,
+    loadDefaultIndex,
 )
 
 
-def _suggestTier1UnderSeed(seed: str) -> list[dict]:
+def _suggestTier1UnderSeed(seed: str, forceFallback: bool = False) -> list[dict]:
     """Query the default engine for ``'aa'`` in a subprocess pinned to a hash seed.
 
     Returns the one-edit tier as a list of suggestion field dicts. The hash seed
@@ -33,18 +35,31 @@ def _suggestTier1UnderSeed(seed: str) -> list[dict]:
     follows ``PYTHONHASHSEED``, so an in-process run cannot observe
     seed-invariance. Each seed therefore gets its own interpreter.
 
+    With ``forceFallback`` true, the subprocess first replaces
+    ``loadDefaultIndex`` with a ``None``-returning stub, so the engine takes
+    the full-rebuild path instead of installing the bundled artifact.
+
     Args:
         seed (str): Value for ``PYTHONHASHSEED`` in the child interpreter.
+        forceFallback (bool): When true, stub out the artifact loader in the
+            child process so the default engine rebuilds from scratch.
 
     Returns:
         list[dict]: The one-edit tier suggestions, each as a field dict.
     """
+    fallbackStub = ""
+    if forceFallback:
+        fallbackStub = (
+            "import romanalfaz.engine as _e\n"
+            "_e.loadDefaultIndex = lambda _p: None\n"
+        )
     script = (
         "import json\n"
         "from romanalfaz import RomanAlfaz\n"
-        "engine = RomanAlfaz()\n"
-        "_, tier, _ = engine.suggest('aa', distance=1, maxPredictions=5)\n"
-        "print(json.dumps([item._asdict() for item in tier]))\n"
+        + fallbackStub
+        + "engine = RomanAlfaz()\n"
+        + "_, tier, _ = engine.suggest('aa', distance=1, maxPredictions=5)\n"
+        + "print(json.dumps([item._asdict() for item in tier]))\n"
     )
     env = dict(os.environ, PYTHONHASHSEED=seed, PYTHONIOENCODING="utf-8")
     proc = subprocess.run(
@@ -68,6 +83,17 @@ def _smallSymFixture(tmp_path) -> Path:
     target = tmp_path / "small.sym"
     target.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return target
+
+
+def _firstBundledWord() -> str:
+    """Returns the first word of the bundled vocabulary list.
+
+    The entry is canonical Arabic-script data from the shipped list, so it
+    indexes, removes, and re-adds cleanly through the engine's observer
+    contract.
+    """
+    firstLine = Path(_getDefaultWordsFilename()).read_text(encoding="utf-8").splitlines()[0]
+    return firstLine.rsplit("$", 1)[0]
 
 
 # ******************************************************************************
@@ -423,8 +449,13 @@ class TestRomanAlfaz:
         assert len(ra.romanUrduSymSpell.words) == 0
         assert ra.hasWord("کتاب") is False
 
-    def testDefaultConstructionRecompilesExactlyOnce(self):
-        """The default wordlist path compiles the lookup index exactly once."""
+    def testDefaultConstructionCompilesAtMostOnce(self):
+        """The default wordlist path never compiles the index redundantly.
+
+        The bundled-artifact path installs precompiled state with zero
+        rebuilds; the fallback path (artifact loader stubbed to None)
+        compiles exactly once via addVocabulary.
+        """
         calls = []
         original = RomanAlfaz._recompileLookup
 
@@ -434,7 +465,11 @@ class TestRomanAlfaz:
 
         with patch.object(RomanAlfaz, "_recompileLookup", counting):
             RomanAlfaz()
-        assert calls == [1]
+            assert calls == []
+
+            with patch("romanalfaz.engine.loadDefaultIndex", lambda symPath: None):
+                RomanAlfaz()
+            assert calls == [1]
 
     def testFastDistanceComparerPinned(self):
         """RomanAlfaz keeps the fast editdistpy-backed Damerau-Osa comparer.
@@ -944,6 +979,134 @@ class TestRomanAlfaz:
         ra = RomanAlfaz([Vocabulary({"کتاب": 10})])
 
         assert ra.getBestMatch("kitab") == ra.getBestMatch("kitab", script=Script.ROMAN)
+
+    def testDefaultEngineInstallsBundledArtifact(self, monkeypatch):
+        """The default cold start installs the bundled artifact, not a rebuild.
+
+        Catches: the default path silently regressing to the rebuild path
+        (canary), or the artifact installing state that diverges from a full
+        rebuild (structural equality plus identical suggest output).
+        """
+        calls: list = []
+
+        # The test module's ``loadDefaultIndex`` binding is the real loader:
+        # the patch below rebinds only the attribute on romanalfaz.engine.
+        def countingLoader(symPath):
+            calls.append(symPath)
+            return loadDefaultIndex(symPath)
+
+        monkeypatch.setattr("romanalfaz.engine.loadDefaultIndex", countingLoader)
+        ra = RomanAlfaz()
+        assert len(calls) == 1
+
+        monkeypatch.setattr("romanalfaz.engine.loadDefaultIndex", lambda symPath: None)
+        rebuild = RomanAlfaz()
+
+        assert ra.romanUrduSymSpell.words == rebuild.romanUrduSymSpell.words
+        assert ra.romanUrduSymSpell.deletes == rebuild.romanUrduSymSpell.deletes
+        assert ra.arabicUrduSymSpell.words == rebuild.arabicUrduSymSpell.words
+        assert ra.arabicUrduSymSpell.deletes == rebuild.arabicUrduSymSpell.deletes
+        assert ra._reverseMapping == rebuild._reverseMapping
+        assert ra.minRomanWordLength == rebuild.minRomanWordLength
+        assert ra.maxRomanWordLength == rebuild.maxRomanWordLength
+
+        def suggestTriples(engine, word, **kwargs):
+            return [
+                [(item.arabic, item.encodedRoman, item.frequency) for item in tier]
+                for tier in engine.suggest(word, **kwargs)
+            ]
+
+        for word in ["hai", "ulloo", "shukriya", "namaz", "kitab"]:
+            assert suggestTriples(ra, word) == suggestTriples(rebuild, word)
+        assert suggestTriples(ra, "کتاب", script=Script.ARABIC) == suggestTriples(
+            rebuild, "کتاب", script=Script.ARABIC
+        )
+
+    def testArtifactPathPreservesObserverContract(self):
+        """Mutation-driven rebuilds work on an artifact-installed engine.
+
+        Catches: the artifact path attaching the vocabulary without the
+        observer callback, or an index that ignores mutations after install.
+        """
+        ra = RomanAlfaz()
+        assert len(ra.vocabularies) == 1
+        vocab = ra.vocabularies[0]
+        word = _firstBundledWord()
+
+        assert ra.hasWord(word)
+        vocab.remove(word)
+        assert not ra.hasWord(word)
+        vocab.add(word, 1)
+        assert ra.hasWord(word)
+
+        ra.removeVocabulary(vocab)
+        assert ra.vocabularies == ()
+
+    def testInstallFailureFallsBackToRebuild(self, monkeypatch):
+        """A corrupt artifact payload degrades to the full rebuild, never an error.
+
+        Catches: install-time exceptions escaping to the caller instead of the
+        designed silent fallback.
+        """
+        monkeypatch.setattr(
+            "romanalfaz.engine.loadDefaultIndex",
+            lambda symPath: _IndexArtifact(
+                romanBlob=b"not-a-pickle",
+                arabicBlob=b"not-a-pickle",
+                reverseMapping=defaultdict(set),
+                minRomanWordLength=None,
+                maxRomanWordLength=None,
+            ),
+        )
+
+        ra = RomanAlfaz()
+
+        assert ra.hasWord("کتاب")
+        exact, _, _ = ra.suggest("kitab")
+        assert exact
+
+    def testExplicitVocabulariesBypassArtifactLoader(self, monkeypatch):
+        """Explicit vocabularies never consult the bundled artifact.
+
+        Catches: the artifact path leaking into explicit constructions, where
+        the caller's vocabulary state must always win.
+        """
+        calls: list = []
+        monkeypatch.setattr(
+            "romanalfaz.engine.loadDefaultIndex",
+            lambda symPath: calls.append(symPath),
+        )
+
+        RomanAlfaz(vocabularies=[Vocabulary({"کتاب": 10})])
+        RomanAlfaz(vocabularies=[])
+
+        assert calls == []
+
+    def testArtifactEnginesAreIndependentInOneProcess(self):
+        """Two default engines share no mutable state.
+
+        Catches: artifact state (dictionaries, reverse mapping) shared across
+        instances; a mutation in one engine must not leak into another.
+        """
+        first = RomanAlfaz()
+        second = RomanAlfaz()
+        before = second.suggest("aa")
+
+        first.vocabularies[0].add(_firstBundledWord(), 1)
+
+        assert second.suggest("aa") == before
+
+    @pytest.mark.parametrize("seed", ["0", "12345"])
+    def testSuggestOutputIsInvariantAcrossPathsUnderSeeds(self, seed):
+        """The artifact path and the rebuild path agree under a fixed seed.
+
+        Catches: path-dependent output (ordering, truncation) that would make
+        the cold-start fast path observable. The existing cross-seed test
+        stays untouched; this one pins artifact == fallback per seed.
+        """
+        assert _suggestTier1UnderSeed(seed) == _suggestTier1UnderSeed(
+            seed, forceFallback=True
+        )
 
 
 # ******************************************************************************
