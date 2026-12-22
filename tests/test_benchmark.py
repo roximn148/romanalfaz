@@ -330,6 +330,22 @@ class TestRuntimeBenchmarks:
             f" entries)"
         )
 
+    def testColdInitRebuildDurationIsRecorded(self, monkeypatch, results):
+        """Test that the fallback rebuild duration is recorded; default loads the artifact."""
+        monkeypatch.setattr("romanalfaz.engine.loadDefaultIndex", lambda symPath: None)
+        startedAt = time.perf_counter()
+        engine = RomanAlfaz()
+        rebuildDuration = time.perf_counter() - startedAt
+
+        assert rebuildDuration >= 0.0
+        assert engine.romanUrduSymSpell.word_count > 0, "the fallback must rebuild the index"
+        results["coldInitRebuildMs"] = rebuildDuration * 1e3
+        print(
+            f"\ncold init fallback rebuild: {_formatDuration(rebuildDuration)}"
+            f" ({engine.romanUrduSymSpell.word_count} roman /"
+            f" {engine.arabicUrduSymSpell.word_count} arabic terms)"
+        )
+
     def testVocabularyLoadDurationIsRecorded(self, results):
         """Test that the bundled vocabulary load duration is recorded."""
         measurement = _measure(lambda: Vocabulary.load(str(SYM_FILE_PATH)), LOAD_REPEATS)
