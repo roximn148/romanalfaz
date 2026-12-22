@@ -41,7 +41,17 @@ Design notes:
 # unranked and sort after every ranked character; see urduSpellCollationKey.
 
 # ******************************************************************************
+from functools import lru_cache
+
 from . import urduspell
+
+# ******************************************************************************
+# COLLATION CACHE
+_COLLATION_CACHE_SIZE: int = 8192
+"""Number of distinct collation keys retained by the :func:`urduSpellCollationKey`
+memoizer. The suggest tie-break only ever collates dictionary words, so this is
+sized to keep the bundled ~5,000-word vocabulary's distinct arabic-script words
+resident; raise it if a larger dictionary is attached."""
 
 # ******************************************************************************
 # URDU COLLATION ORDER START
@@ -167,6 +177,7 @@ def _charRank(char: str) -> int:
 
 
 # ******************************************************************************
+@lru_cache(maxsize=_COLLATION_CACHE_SIZE)
 def urduSpellCollationKey(text: str) -> tuple[tuple[int, ...], str]:
     """Builds a sort key that sequences arabic-script Urdu text by Urdu
     alphabetical order.

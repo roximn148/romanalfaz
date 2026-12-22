@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Changed
+- `suggest()` is faster: its hot-path helpers `urduspell.normalize` and
+  `collation.urduSpellCollationKey` are now memoized, so repeated normalization
+  and collation of the same words are served from cache. Output is unchanged.
+
 ## [0.3.0a3] - 2026-12-21
 
 ### Changed

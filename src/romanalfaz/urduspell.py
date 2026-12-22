@@ -44,7 +44,17 @@ Note:
 """
 
 # ******************************************************************************
+from functools import lru_cache
+
 import unicodedataplus as ud
+
+# ******************************************************************************
+# NORMALIZE CACHE
+_NORMALIZE_CACHE_SIZE: int = 16384
+"""Number of distinct inputs retained by the :func:`normalize` memoizer. Sized
+to keep the bundled ~5,000-word dictionary resident with headroom for query and
+segmentation text; being an LRU, cold one-off inputs are evicted before the hot
+dictionary words."""
 
 # ******************************************************************************
 # PRESERVED MARKS
@@ -1140,6 +1150,7 @@ normalize the input text for subsequent processing.
 
 
 # ******************************************************************************
+@lru_cache(maxsize=_NORMALIZE_CACHE_SIZE)
 def normalize(text: str) -> str:
     """
     Performs a comprehensive normalization of the input string.

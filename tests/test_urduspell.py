@@ -25,6 +25,22 @@ from romanalfaz.urduspell import (
 
 
 # ******************************************************************************
+class TestNormalize:
+    def testRepeatedCallsAreMemoized(self):
+        """normalize is memoized: repeated calls are served from the cache.
+
+        normalize sits on the suggest hot path (roughly six calls per query),
+        so the :func:`functools.lru_cache` wrapper is a deliberate performance
+        decision. This guard fails if the decorator is ever removed.
+        """
+        assert hasattr(normalize, "cache_info"), "normalize must be memoized"
+        normalize.cache_clear()
+        normalize("کتاب")
+        normalize("کتاب")
+        assert normalize.cache_info().hits == 1
+
+
+# ******************************************************************************
 class TestRemoveMarks:
     def testEmptyString(self):
         """Test that an empty string input returns an empty string."""

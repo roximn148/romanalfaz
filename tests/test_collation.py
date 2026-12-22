@@ -77,3 +77,16 @@ class TestCollation:
         """The empty string normalizes to no ranks and sorts before any letter."""
         assert urduSpellCollationKey("") == ((), "")
         assert urduSpellCollationKey("") < urduSpellCollationKey("\u0627")  # empty < ALIF
+
+    def testRepeatedCallsAreMemoized(self):
+        """urduSpellCollationKey is memoized: repeated calls hit the cache.
+
+        The suggest tie-break collates the same dictionary words on every
+        comparison, so the :func:`functools.lru_cache` wrapper is a deliberate
+        performance decision. This guard fails if the decorator is removed.
+        """
+        assert hasattr(urduSpellCollationKey, "cache_info"), "must be memoized"
+        urduSpellCollationKey.cache_clear()
+        urduSpellCollationKey("\u067e")
+        urduSpellCollationKey("\u067e")
+        assert urduSpellCollationKey.cache_info().hits == 1
