@@ -41,6 +41,11 @@ Command Overview
    Removes the words of ``SECOND`` from ``FIRST``, matched by canonical form.
    Surviving words keep the frequency they had in ``FIRST``. Requires ``-o``.
 
+``build-index INPUT``
+   Compiles a vocabulary file into a precompiled index artifact (RAIF
+   container) for fast default cold starts. Requires ``-o``. Regenerate the
+   bundled artifact after changing its source vocabulary list.
+
 ``list``
    Describes every available normalization method, the scope it is built for,
    and its pipeline stages.
