@@ -332,12 +332,25 @@ class TestRuntimeBenchmarks:
 
     def testColdInitRebuildDurationIsRecorded(self, monkeypatch, results):
         """Test that the fallback rebuild duration is recorded; default loads the artifact."""
-        monkeypatch.setattr("romanalfaz.engine.loadDefaultIndex", lambda symPath: None)
+        # The default cold start now loads the bundled artifact; this times the
+        # rebuild path the engine falls back to when the artifact is unusable.
+        # Note the condition asymmetry with coldInitMs: this construction runs
+        # second in the process (warm), coldInitMs runs first (cold). The pair
+        # is not condition-matched; each metric's cross-record comparison is.
+        loaderCalls = 0
+
+        def stubLoader(symPath):
+            nonlocal loaderCalls
+            loaderCalls += 1
+            return None
+
+        monkeypatch.setattr("romanalfaz.engine.loadDefaultIndex", stubLoader)
         startedAt = time.perf_counter()
         engine = RomanAlfaz()
         rebuildDuration = time.perf_counter() - startedAt
 
         assert rebuildDuration >= 0.0
+        assert loaderCalls == 1, "the metric must exercise the fallback rebuild path"
         assert engine.romanUrduSymSpell.word_count > 0, "the fallback must rebuild the index"
         results["coldInitRebuildMs"] = rebuildDuration * 1e3
         print(
