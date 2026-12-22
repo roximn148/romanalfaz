@@ -20,6 +20,8 @@ operate on such files through a selected normalization method (see
   without frequencies.
 - ``merge`` unions two files, summing the frequencies of shared words.
 - ``subtract`` removes the words of a second file from a first one.
+- ``build-index`` compiles a vocabulary file into a precompiled index artifact
+  (RAIF container) for fast default cold starts.
 - ``list`` describes the available normalization methods.
 
 Commands never write in place unless asked to: the target of a rewrite is an
@@ -32,8 +34,10 @@ import sys
 from pathlib import Path
 from typing import NamedTuple
 
+from ._indexartifact import readHeader
 from .algorithm import tafseerUrduAr2Rm
 from .collation import urduSpellCollationKey
+from .engine import _buildDefaultIndexArtifact
 from .normalization import NORMALIZATION_METHODS, NormalizationMethod
 
 SEPARATOR = "$"
@@ -495,6 +499,35 @@ def commandSubtract(args: argparse.Namespace) -> int:
 
 
 # ******************************************************************************
+def commandBuildIndex(args: argparse.Namespace) -> int:
+    """
+    Compiles a vocabulary file into a precompiled index artifact.
+
+    The artifact bundles the two symspellpy dictionaries and the reverse
+    mapping that the library would otherwise rebuild from the file on every
+    default cold start. An existing output file is replaced.
+
+    Args:
+        args (argparse.Namespace): The parsed command arguments.
+
+    Returns:
+        int: ``0`` on success, ``1`` when the input cannot be read or the
+        words cannot be compiled.
+    """
+    try:
+        data = _buildDefaultIndexArtifact(args.input)
+        args.output.write_bytes(data)
+    except (OSError, ValueError, AssertionError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+
+    header = readHeader(data)
+    assert header is not None
+    print(f"wrote {header['wordCount']} words to {args.output}", file=sys.stderr)
+    return 0
+
+
+# ******************************************************************************
 def commandList(args: argparse.Namespace) -> int:
     """
     Describes every normalization method, its scope, and its pipeline.
@@ -628,6 +661,14 @@ def buildParser() -> argparse.ArgumentParser:
     )
     _addMethodArgument(subtract)
 
+    buildIndex = subparsers.add_parser(
+        "build-index", help="compile a vocabulary file into a precompiled index artifact"
+    )
+    buildIndex.add_argument("input", type=Path, help="vocabulary file to compile")
+    buildIndex.add_argument(
+        "-o", "--output", type=Path, required=True, help="write the artifact here"
+    )
+
     subparsers.add_parser("list", help="describe the available normalization methods")
 
     return parser
@@ -640,6 +681,7 @@ _HANDLERS = {
     "words": commandWords,
     "merge": commandMerge,
     "subtract": commandSubtract,
+    "build-index": commandBuildIndex,
     "list": commandList,
 }
 

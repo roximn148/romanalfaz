@@ -3,6 +3,7 @@
 # This source code is licensed under the MIT license found in the
 # LICENSE.txt file in the root directory of this source tree.
 # ******************************************************************************
+import hashlib
 import os
 import subprocess
 import sys
@@ -10,7 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from romanalfaz.cli import main, parseSymFile
+from romanalfaz._indexartifact import MAGIC, readHeader
+from romanalfaz.cli import buildParser, main, parseSymFile
 
 
 # ******************************************************************************
@@ -228,6 +230,60 @@ class TestSubtractCommand(SymFileFixture):
         second = symFile("\u062a$3\n", "b.sym")
         main(["subtract", str(first), str(second), "-o", str(out)])
         assert out.read_text(encoding="utf-8") == "\u0628$7\n"
+
+
+# ******************************************************************************
+class TestBuildIndexCommand(SymFileFixture):
+    def testBuildIndexHappyPath(self, symFile, tmp_path):
+        """build-index writes a RAIF container whose header matches the source."""
+        source = symFile("\u0628$2\n\u062a$3\n")
+        out = tmp_path / "out.raif"
+
+        assert main(["build-index", str(source), "-o", str(out)]) == 0
+
+        data = out.read_bytes()
+        assert data.startswith(MAGIC)
+        header = readHeader(data)
+        assert header is not None
+        assert header["symSha256"] == hashlib.sha256(source.read_bytes()).hexdigest()
+        assert header["wordCount"] == 2
+
+    def testBuildIndexOverwritesExistingOutput(self, symFile, tmp_path):
+        """Rebuilding over an existing output file replaces it cleanly."""
+        source = symFile("\u0628$2\n")
+        out = tmp_path / "out.raif"
+
+        assert main(["build-index", str(source), "-o", str(out)]) == 0
+        assert main(["build-index", str(source), "-o", str(out)]) == 0
+
+        data = out.read_bytes()
+        assert data.startswith(MAGIC)
+        assert readHeader(data) is not None
+
+    def testBuildIndexMissingInputFailsCleanly(self, tmp_path, capsys):
+        """A missing input file produces a clean error, not a traceback."""
+        missing = tmp_path / "nope.sym"
+        out = tmp_path / "out.raif"
+
+        assert main(["build-index", str(missing), "-o", str(out)]) == 1
+        assert "error:" in capsys.readouterr().err
+
+    def testBuildIndexUnmappableWordFailsCleanly(self, symFile, tmp_path, capsys):
+        """Words outside the romanization map fail the build with a clean error."""
+        source = symFile("abc$1\n")
+        out = tmp_path / "out.raif"
+
+        assert main(["build-index", str(source), "-o", str(out)]) == 1
+        assert "error:" in capsys.readouterr().err
+
+    def testParserIncludesBuildIndex(self):
+        """build-index is registered with a required -o output path."""
+        args = buildParser().parse_args(["build-index", "in.sym", "-o", "out.raif"])
+        assert args.input == Path("in.sym")
+        assert args.output == Path("out.raif")
+        with pytest.raises(SystemExit) as excinfo:
+            buildParser().parse_args(["build-index", "in.sym"])
+        assert excinfo.value.code == 2
 
 
 # ******************************************************************************

@@ -3,15 +3,25 @@
 # This source code is licensed under the MIT license found in the
 # LICENSE.txt file in the root directory of this source tree.
 # ******************************************************************************
+import hashlib
 import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 from unittest.mock import mock_open, patch
 
 import pytest
 
-from romanalfaz.engine import RomanAlfaz, Script, Suggestion, Vocabulary
+from romanalfaz._indexartifact import MAGIC, loadArtifact, readHeader
+from romanalfaz.engine import (
+    RomanAlfaz,
+    Script,
+    Suggestion,
+    Vocabulary,
+    _buildDefaultIndexArtifact,
+    _getDefaultWordsFilename,
+)
 
 
 def _suggestTier1UnderSeed(seed: str) -> list[dict]:
@@ -46,6 +56,18 @@ def _suggestTier1UnderSeed(seed: str) -> list[dict]:
     )
     assert proc.returncode == 0, f"suggest failed under seed {seed}:\n{proc.stderr}"
     return json.loads(proc.stdout)
+
+
+def _smallSymFixture(tmp_path) -> Path:
+    """Writes the first three lines of the bundled list to a temp .sym file.
+
+    The bundled entries are canonical and romanizable, so the slice is a
+    guaranteed-valid vocabulary for build tests.
+    """
+    lines = Path(_getDefaultWordsFilename()).read_text(encoding="utf-8").splitlines()[:3]
+    target = tmp_path / "small.sym"
+    target.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return target
 
 
 # ******************************************************************************
@@ -925,3 +947,39 @@ class TestRomanAlfaz:
 
 
 # ******************************************************************************
+class TestBuildDefaultIndexArtifact:
+    """The engine-side builder that compiles a vocabulary file into RAIF
+    container bytes for the build-index command."""
+
+    def testBuildProducesValidContainer(self, tmp_path):
+        """Built bytes carry the RAIF magic and a header matching the source.
+
+        Catches: the builder hashing the wrong bytes (e.g. the path string
+        instead of the file content) or miscounting the vocabulary.
+        """
+        symPath = _smallSymFixture(tmp_path)
+
+        data = _buildDefaultIndexArtifact(symPath)
+
+        assert data.startswith(MAGIC)
+        header = readHeader(data)
+        assert header is not None
+        assert header["symSha256"] == hashlib.sha256(symPath.read_bytes()).hexdigest()
+        assert header["wordCount"] == 3
+
+    def testBuildRoundTripsThroughLoader(self, tmp_path):
+        """A built container loads back with non-empty dictionaries and map.
+
+        Catches: builder output that serializes but loadArtifact cannot
+        consume (payload key drift, empty blobs).
+        """
+        symPath = _smallSymFixture(tmp_path)
+        raifPath = tmp_path / "small.raif"
+
+        raifPath.write_bytes(_buildDefaultIndexArtifact(symPath))
+        state = loadArtifact(raifPath, symPath)
+
+        assert state is not None
+        assert state.romanBlob
+        assert state.arabicBlob
+        assert state.reverseMapping

@@ -22,6 +22,7 @@ from symspellpy.abstract_distance_comparer import AbstractDistanceComparer
 from symspellpy.editdistance import DistanceAlgorithm, EditDistance
 from symspellpy.suggest_item import SuggestItem
 
+from ._indexartifact import serializeDefaultIndex
 from .algorithm import tafseerUrduAr2Rm, tafseerUrduRm2Rm
 from .collation import urduSpellCollationKey
 from .exceptions import DictionaryNotFoundError
@@ -55,6 +56,45 @@ def _getDefaultWordsFilename() -> str:
 
     # Resolve any symbolic links or relative components and convert back to a string.
     return str(wordsFilePath.resolve())
+
+
+# ******************************************************************************
+def _buildDefaultIndexArtifact(symPath: Path) -> bytes:
+    """Compiles a vocabulary file into precompiled index artifact bytes.
+
+    Builds the engine state for ``symPath`` exactly the way the default cold
+    start would, then serializes it into a RAIF container: both symspellpy
+    dictionaries, the reverse mapping, and the roman word-length statistics.
+    The container's header hashes ``symPath``'s content, so the artifact is
+    only accepted while it matches the vocabulary file it was built from.
+
+    Args:
+        symPath (Path): The vocabulary file to compile.
+
+    Returns:
+        bytes: The complete RAIF container, ready to be written to a
+        ``.raif`` file.
+
+    Raises:
+        OSError: If ``symPath`` cannot be read.
+        ValueError: If a frequency field is not an integer.
+        AssertionError: If the vocabulary contains words outside the
+            romanization map, or a dictionary blob is not bytes.
+    """
+    vocab = Vocabulary.load(str(symPath))
+    ra = RomanAlfaz(vocabularies=[vocab])
+    romanBlob = ra.romanUrduSymSpell.save_pickle(to_bytes=True)
+    arabicBlob = ra.arabicUrduSymSpell.save_pickle(to_bytes=True)
+    assert isinstance(romanBlob, bytes) and isinstance(arabicBlob, bytes)
+    return serializeDefaultIndex(
+        symBytes=symPath.read_bytes(),
+        romanBlob=romanBlob,
+        arabicBlob=arabicBlob,
+        reverseMapping=ra._reverseMapping,
+        minRomanWordLength=ra.minRomanWordLength,
+        maxRomanWordLength=ra.maxRomanWordLength,
+        wordCount=len(vocab.counter),
+    )
 
 
 # ******************************************************************************
