@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "runs": {
+    "bf46c166384a89f4fb71cf26d6f1f935b6c2e6b7": {
+      "timestamp": "2026-12-22T16:55:54+00:00",
+      "dirty": true,
+      "metrics": {
+        "ar2RmUsPerWord": 4.8965,
+        "arabicTerms": 4994,
+        "coldInitMs": 180.6718,
+        "deleteIndexEntries": 35196,
+        "hasWordUsPerWord": 3.8493,
+        "normalizeBlobMs": 1.4941,
+        "normalizeUsPerWord": 3.7316,
+        "rm2RmCandidatesMax": 8,
+        "rm2RmCandidatesMean": 3.619,
+        "rm2RmUsPerWord": 20.24,
+        "romanTerms": 4904,
+        "segmentationLongMs": 14.1911,
+        "segmentationShortMs": 0.4957,
+        "stageLookupsMs": 0.2252,
+        "stagePrepareUs": 27.292,
+        "stageTotalMs": 0.3219,
+        "suggestD1MeanMs": 0.1425,
+        "suggestD1WorstMs": 0.397,
+        "suggestD2MeanMs": 0.2364,
+        "suggestD2WorstMs": 0.654,
+        "vocabLoadMs": 28.6342
+      }
+    }
+  }
+}
