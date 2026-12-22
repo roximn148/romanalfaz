@@ -27,6 +27,33 @@
         "suggestD2WorstMs": 0.654,
         "vocabLoadMs": 28.6342
       }
+    },
+    "094a8d7f73d388cce233efeba4b88df2ca642922": {
+      "timestamp": "2026-12-22T17:36:22+00:00",
+      "dirty": false,
+      "metrics": {
+        "ar2RmUsPerWord": 1.1437,
+        "arabicTerms": 4994,
+        "coldInitMs": 149.7348,
+        "deleteIndexEntries": 35196,
+        "hasWordUsPerWord": 0.1681,
+        "normalizeBlobMs": 0.3999,
+        "normalizeUsPerWord": 0.0734,
+        "rm2RmCandidatesMax": 8,
+        "rm2RmCandidatesMean": 3.619,
+        "rm2RmUsPerWord": 20.4925,
+        "romanTerms": 4904,
+        "segmentationLongMs": 11.5142,
+        "segmentationShortMs": 0.3524,
+        "stageLookupsMs": 0.2086,
+        "stagePrepareUs": 31.969,
+        "stageTotalMs": 0.2227,
+        "suggestD1MeanMs": 0.1158,
+        "suggestD1WorstMs": 0.3377,
+        "suggestD2MeanMs": 0.1866,
+        "suggestD2WorstMs": 0.645,
+        "vocabLoadMs": 7.3134
+      }
     }
   }
 }
