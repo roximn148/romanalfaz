@@ -1042,6 +1042,29 @@ class TestRomanAlfaz:
         ra.removeVocabulary(vocab)
         assert ra.vocabularies == ()
 
+    def testReAddingAttachedVocabularyDoesNotRebuild(self):
+        """Re-adding an attached vocabulary is a no-op: no rebuild, no churn.
+
+        Catches: the pre-split guard semantics regressing — a duplicate
+        addVocabulary call used to skip the rebuild entirely; the artifact
+        split must not turn that no-op into a full rebuild.
+        """
+        ra = RomanAlfaz()
+        vocab = ra.vocabularies[0]
+        calls = []
+        original = RomanAlfaz._recompileLookup
+
+        def counting(self):
+            calls.append(1)
+            return original(self)
+
+        with patch.object(RomanAlfaz, "_recompileLookup", counting):
+            ra.addVocabulary(vocab)
+
+        assert calls == []
+        assert len(ra.vocabularies) == 1
+        assert len(vocab.onChangeCallbacks) == 1
+
     def testInstallFailureFallsBackToRebuild(self, monkeypatch):
         """A corrupt artifact payload degrades to the full rebuild, never an error.
 

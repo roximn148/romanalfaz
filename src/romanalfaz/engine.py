@@ -734,6 +734,7 @@ class RomanAlfaz:
     def addVocabulary(self, vocab: Vocabulary) -> None:
         """
         Registers a new Vocabulary instance to be tracked by RomanAlfaz.
+        Re-adding an already-attached vocabulary is a no-op.
 
         This method attaches the RomanAlfaz compilation manager as a listener
         to the target vocabulary. Any future mutations to that vocabulary
@@ -752,6 +753,10 @@ class RomanAlfaz:
             Vocabulary built in bulk costs a single rebuild. The engine
             handles infrequent single additions without issue.
         """
+        # Guard clause: re-adding an already attached vocabulary is a no-op —
+        # no new data, so no rebuild (pre-split semantics preserved).
+        if vocab in self._vocabularies:
+            return
         self._attachVocabulary(vocab)
         # Instantly rebuild the engines to reflect the newly injected dataset.
         self._recompileLookup()
