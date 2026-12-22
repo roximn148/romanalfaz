@@ -16,7 +16,9 @@ from itertools import chain
 from pathlib import Path
 from typing import NamedTuple
 
+from editdistpy import damerau_osa
 from symspellpy import SymSpell, Verbosity
+from symspellpy.abstract_distance_comparer import AbstractDistanceComparer
 from symspellpy.editdistance import DistanceAlgorithm, EditDistance
 from symspellpy.suggest_item import SuggestItem
 
@@ -53,6 +55,51 @@ def _getDefaultWordsFilename() -> str:
 
     # Resolve any symbolic links or relative components and convert back to a string.
     return str(wordsFilePath.resolve())
+
+
+# ******************************************************************************
+class _FastDamerauOsaComparer(AbstractDistanceComparer):
+    """Fast Damerau-Osa edit distance with the ``editdistpy`` import hoisted.
+
+    Mirrors symspellpy's ``DamerauOsaFast`` but binds ``editdistpy.damerau_osa``
+    once at module import instead of re-importing it on every distance call,
+    which removes the per-call import machinery from the suggest hot path.
+    ``editdistpy`` is a hard dependency (``symspellpy[editdistpy]``), so the
+    import is unconditional. The algorithm and its results are unchanged.
+    """
+
+    def distance(
+        self, string_1: str | None, string_2: str | None, max_distance: int
+    ) -> int:
+        """Computes the Damerau-Levenshtein optimal string alignment edit
+        distance between two strings.
+
+        Args:
+            string_1: One of the strings to compare.
+            string_2: The other string to compare.
+            max_distance: The maximum distance that is of interest.
+
+        Returns:
+            -1 if the distance is greater than the max_distance, 0 if the strings
+            are equivalent, otherwise a positive number whose magnitude
+            increases as difference between the strings increases.
+        """
+        return damerau_osa.distance(string_1, string_2, max_distance)
+
+
+# ******************************************************************************
+def _newEditDistance() -> EditDistance:
+    """Builds the edit-distance comparer used by every SymSpell engine.
+
+    symspellpy 6.10 switched its default to the pure-Python DAMERAU_OSA, so the
+    engine pins the fast algorithm explicitly. Each SymSpell construction site
+    asks for a fresh wrapper around :class:`_FastDamerauOsaComparer` (fast
+    Damerau-Osa via ``editdistpy``, import hoisted to module scope).
+
+    Returns:
+        EditDistance: A new edit-distance wrapper around the fast comparer.
+    """
+    return EditDistance(DistanceAlgorithm.USER_PROVIDED, comparer=_FastDamerauOsaComparer())
 
 
 # ******************************************************************************
@@ -561,7 +608,7 @@ class RomanAlfaz:
         """
         # Initialize the underlying SymSpell engine used for edit-distance algorithms.
         self.romanUrduSymSpell = SymSpell(
-            distance_comparer=EditDistance(DistanceAlgorithm.DAMERAU_OSA_FAST)
+            distance_comparer=_newEditDistance()
         )
 
         # Initialize the second SymSpell engine, keyed by the normalized
@@ -569,7 +616,7 @@ class RomanAlfaz:
         # wordSegmentation. _recompileLookup rebuilds it alongside
         # self.romanUrduSymSpell.
         self.arabicUrduSymSpell = SymSpell(
-            distance_comparer=EditDistance(DistanceAlgorithm.DAMERAU_OSA_FAST)
+            distance_comparer=_newEditDistance()
         )
 
         # Create a many-to-many mapping structure (specifically, a dictionary of sets)
@@ -723,9 +770,9 @@ class RomanAlfaz:
         # Populate brand-new engine structures rather than wiping the live ones,
         # so a failed build leaves the previously compiled state intact
         # (dead records are discarded wholesale when the fresh engines commit).
-        freshSymSpell = SymSpell(distance_comparer=EditDistance(DistanceAlgorithm.DAMERAU_OSA_FAST))
+        freshSymSpell = SymSpell(distance_comparer=_newEditDistance())
         freshArabicSymSpell = SymSpell(
-            distance_comparer=EditDistance(DistanceAlgorithm.DAMERAU_OSA_FAST)
+            distance_comparer=_newEditDistance()
         )
         freshReverseMapping: defaultdict[str, set[tuple[str, int]]] = defaultdict(set)
         freshMinRomanWordLength: int | None = None

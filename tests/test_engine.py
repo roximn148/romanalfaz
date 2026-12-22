@@ -417,16 +417,22 @@ class TestRomanAlfaz:
     def testFastDistanceComparerPinned(self):
         """RomanAlfaz keeps the fast editdistpy-backed Damerau-Osa comparer.
 
-        symspellpy 6.9.0 defaults to it; 6.10.x switched the default to the
-        pure-Python DAMERAU_OSA, so the engine pins the fast algorithm
-        explicitly at both SymSpell construction sites.
+        symspellpy 6.10.x switched its default to the pure-Python DAMERAU_OSA,
+        so the engine pins the fast algorithm explicitly at every SymSpell
+        construction site, via a comparer that hoists the editdistpy import to
+        module scope instead of re-importing it on every distance call.
         """
-        from symspellpy.editdistance import DamerauOsaFast, EditDistance
+        from symspellpy.editdistance import EditDistance
+
+        from romanalfaz.engine import _FastDamerauOsaComparer
 
         ra = RomanAlfaz()
         assert isinstance(ra.romanUrduSymSpell.distance_comparer, EditDistance)
-        assert isinstance(ra.romanUrduSymSpell.distance_comparer._distance_comparer, DamerauOsaFast)
-        # Exercise a lookup so the lazy editdistpy import runs.
+        assert isinstance(
+            ra.romanUrduSymSpell.distance_comparer._distance_comparer,
+            _FastDamerauOsaComparer,
+        )
+        # Exercise a lookup so the fast comparer runs end to end.
         assert ra.getBestMatch("kitab").arabic == "کتاب"
 
     def testAddVocabularyUpdatesStateAndSumsCollisions(self):
