@@ -34,6 +34,9 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   O(loop) instead of O(loop × dictionary size); `setCompleted` toggles are
   index no-ops; the unmapped-character `AssertionError` now surfaces from
   the mutation's delta pre-pass, with the previously compiled index intact.
+- `Vocabulary` construction now rejects frequency values that are not
+  positive integers, matching `add`'s documented contract; such values were
+  previously accepted silently and could corrupt the live index.
 
 ## [0.3.0a3] - 2026-12-21
 
