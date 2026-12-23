@@ -32,6 +32,26 @@ Using `RomanAlfaz` follows a simple three-step process:
 
 <img src="docs/romanalfaz.png" width="70%" alt="RomanAlfaz Core Workflow">
 
+## Optimizations
+
+The engine is tuned so the everyday paths stay fast:
+
+* **Fast startup**: the built-in vocabulary ships with a precompiled
+  search index. Creating a `RomanAlfaz` loads that index instead of
+  rebuilding it from the word list — about twice as fast, and the
+  saving grows with the dictionary size. If the precompiled index is
+  missing or damaged, the engine silently rebuilds it, so behavior
+  never changes.
+* **Cheap vocabulary updates**: adding or removing a word in your own
+  vocabulary updates only that vocabulary's share of the search
+  index, never the whole dictionary. The cost grows with your
+  vocabulary, not with the built-in baseline, so loops of
+  single-word additions stay fast against large dictionaries.
+* **Fast repeated lookups**: spelling normalization and Urdu
+  alphabetical ordering are cached after first use, and the fast
+  edit-distance library loads once at startup, so repeated
+  `suggest()` calls stay cheap.
+
 ## Documentation
 
 The latest full documentation, installation guide, and API reference is available [**online**](https://romanalfaz.readthedocs.io/en/latest/).
