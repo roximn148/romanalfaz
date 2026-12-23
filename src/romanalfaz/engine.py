@@ -721,7 +721,7 @@ class RomanAlfaz:
             perform efficient, high-performance edit-distance lookups and spelling
             corrections.
         arabicUrduSymSpell (SymSpell): A second SymSpell engine keyed by the normalized
-            arabic-script words of the aggregate vocabulary, backing wordSegmentation,
+            arabic-script words of the aggregate vocabulary, backing segmentWords,
             the arabic-script suggest pathway, and hasWord. Kept in sync with the
             built-in seed state and all attached custom vocabularies.
         minRomanWordLength (int | None): The minimum length, in characters, of the
@@ -769,7 +769,7 @@ class RomanAlfaz:
 
         # Initialize the second SymSpell engine, keyed by the normalized
         # arabic-script words of the aggregate vocabulary, which backs
-        # wordSegmentation. The mutation-delta path keeps it in sync with
+        # segmentWords. The mutation-delta path keeps it in sync with
         # self.romanUrduSymSpell; the oracle rebuild reproduces both.
         self.arabicUrduSymSpell = SymSpell(distance_comparer=_newEditDistance())
 
@@ -1197,7 +1197,7 @@ class RomanAlfaz:
         # Distinct surface forms that normalize to the same key have their
         # frequencies summed (the same collision handling as the roman side).
         # The counter feeds the arabic-script lookup engine in STAGE 4, which
-        # backs wordSegmentation, the arabic-script suggest pathway, and the
+        # backs segmentWords, the arabic-script suggest pathway, and the
         # O(1) membership check in hasWord.
         freshArabicFreqCounter: Counter[str] = Counter()
         for arabicWord, freq in aggregateCounter.items():
@@ -1244,7 +1244,7 @@ class RomanAlfaz:
                 freshReverseMapping[encRomanWord].add((arWord, freq))
 
         # Populate the arabic-script segmentation engine with the same aggregated
-        # frequencies, so wordSegmentation ranks segments by word usage counts.
+        # frequencies, so segmentWords ranks segments by word usage counts.
         for arabicWord, combinedFreq in freshArabicFreqCounter.items():
             freshArabicSymSpell.create_dictionary_entry(arabicWord, combinedFreq)
 
@@ -1548,7 +1548,7 @@ class RomanAlfaz:
         return normalize(arabicWord) in self.arabicUrduSymSpell.words
 
     # **************************************************************************
-    def wordSegmentation(self, phrase: str, maxSegmentLength: int | None = None) -> str | None:
+    def segmentWords(self, phrase: str, maxSegmentLength: int | None = None) -> str | None:
         """
         Segments run-together arabic-script Urdu text into dictionary words.
 
@@ -1585,7 +1585,7 @@ class RomanAlfaz:
             when there is nothing to insert: an empty phrase, a phrase that
             normalizes to empty, an engine with no arabic-script words, or text
             whose words are already separated. Callers that want the best
-            available text can write ``wordSegmentation(phrase) or phrase``.
+            available text can write ``segmentWords(phrase) or phrase``.
 
         Raises:
             AssertionError: If `phrase` is not a string, or `maxSegmentLength` is
@@ -1595,11 +1595,11 @@ class RomanAlfaz:
             >>> from romanalfaz import RomanAlfaz
             >>> from romanalfaz.engine import Vocabulary
             >>> ra = RomanAlfaz(vocabularies=[Vocabulary({"میں": 3, "نے": 2, "کھایا": 1})])
-            >>> ra.wordSegmentation("میںنےکھایا")
+            >>> ra.segmentWords("میںنےکھایا")
             'میں نے کھایا'
-            >>> ra.wordSegmentation("میں  نے") is None
+            >>> ra.segmentWords("میں  نے") is None
             True
-            >>> ra.wordSegmentation("میںنے", maxSegmentLength=1)
+            >>> ra.segmentWords("میںنے", maxSegmentLength=1)
             'م ی ں ن ے'
         """
         assert isinstance(phrase, str)

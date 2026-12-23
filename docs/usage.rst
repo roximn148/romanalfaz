@@ -69,7 +69,7 @@ larger paragraphs into individual words before passing them to the function.
 
 Word Segmentation
 -----------------
-:py:meth:`~romanalfaz.engine.RomanAlfaz.wordSegmentation` inserts the missing
+:py:meth:`~romanalfaz.engine.RomanAlfaz.segmentWords` inserts the missing
 spaces in run-together arabic-script Urdu text, splitting it into the words
 the dictionary knows. The result is the input text with a space at every word
 boundary and nothing else changed: positional variants, tatweel, diacritics,

@@ -155,13 +155,13 @@ nothing and returns empty tiers.
 
 ### Word Segmentation (Arabic Script)
 
-`RomanAlfaz.wordSegmentation()` inserts the missing spaces in run-together
+`RomanAlfaz.segmentWords()` inserts the missing spaces in run-together
 arabic-script Urdu text, splitting it into the words the dictionary knows:
 
 ```python
 >>> ra = RomanAlfaz()
 
->>> ra.wordSegmentation('میںنےکھایا')
+>>> ra.segmentWords('میںنےکھایا')
 'میں نے کھایا'
 ```
 
@@ -172,7 +172,7 @@ locate the boundaries. It returns `None` when there is nothing to insert, so a
 caller never has to compare the result against the input:
 
 ```python
->>> ra.wordSegmentation('میں نے') is None
+>>> ra.segmentWords('میں نے') is None
 True
 ```
 
@@ -185,11 +185,11 @@ overrides that bound:
 >>> sparse = RomanAlfaz(vocabularies=[Vocabulary({'کتاب': 10})], includeBuiltIn=False)
 
 # the window is 4, so the 7-character run is chopped
->>> sparse.wordSegmentation('اٹکجھڑپ')
+>>> sparse.segmentWords('اٹکجھڑپ')
 'اٹک جھڑپ'
 
 # raising the ceiling lets the run stand whole
->>> sparse.wordSegmentation('اٹکجھڑپ', maxSegmentLength=12) is None
+>>> sparse.segmentWords('اٹکجھڑپ', maxSegmentLength=12) is None
 True
 ```
 

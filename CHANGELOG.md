@@ -37,6 +37,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - `Vocabulary` construction now rejects frequency values that are not
   positive integers, matching `add`'s documented contract; such values were
   previously accepted silently and could corrupt the live index.
+- `wordSegmentation()` renamed to `segmentWords()`: verb-first naming
+  consistent with the rest of the API (breaking, covered by alpha SemVer).
 
 ## [0.3.0a3] - 2026-12-21
 

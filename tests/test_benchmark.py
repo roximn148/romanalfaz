@@ -548,19 +548,19 @@ class TestRuntimeBenchmarks:
             f" total {_formatDuration(total.mean)}"
         )
 
-    def testWordSegmentationDurationsAreRecorded(self, snapshot, results):
+    def testSegmentWordsDurationsAreRecorded(self, snapshot, results):
         """Test that short and long segmentation durations are recorded."""
         engine = snapshot.engine
 
-        shortResult = engine.wordSegmentation(SEGMENTATION_PHRASE)
+        shortResult = engine.segmentWords(SEGMENTATION_PHRASE)
         assert shortResult is not None, "the run-together phrase must segment"
         assert " " in shortResult, "segmentation must insert boundaries"
 
         shortDuration = _measure(
-            lambda: engine.wordSegmentation(SEGMENTATION_PHRASE), SEGMENTATION_REPEATS
+            lambda: engine.segmentWords(SEGMENTATION_PHRASE), SEGMENTATION_REPEATS
         )
         longDuration = _measure(
-            lambda: engine.wordSegmentation(LONG_SEGMENTATION_PHRASE),
+            lambda: engine.segmentWords(LONG_SEGMENTATION_PHRASE),
             LONG_SEGMENTATION_REPEATS,
         )
 
@@ -568,7 +568,7 @@ class TestRuntimeBenchmarks:
         results["segmentationShortMs"] = shortDuration.mean * 1e3
         results["segmentationLongMs"] = longDuration.mean * 1e3
         print(
-            f"\nwordSegmentation: short ({len(SEGMENTATION_PHRASE)} chars)"
+            f"\nsegmentWords: short ({len(SEGMENTATION_PHRASE)} chars)"
             f" {_formatDuration(shortDuration.mean)};"
             f" long ({len(LONG_SEGMENTATION_PHRASE)} chars)"
             f" {_formatDuration(longDuration.mean)}"

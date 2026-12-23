@@ -105,7 +105,7 @@ def _backboneQueryOutput(ra):
     ]
     return (
         roman,
-        ra.wordSegmentation(BACKBONE_SEGMENTATION_PHRASE),
+        ra.segmentWords(BACKBONE_SEGMENTATION_PHRASE),
         ra.hasWord("کتاب"),
         ra.hasWord("قلم"),
     )
@@ -147,7 +147,7 @@ def _mutationQueryUnderSeed(seed: str, forceFallback: bool = False) -> dict:
         + "vocab.replace('دنیا', 'ضرورت')\n"
         + "vocab.remove('کتاب')\n"
         + "exact, oneEdit, _ = engine.suggest('kitab', distance=1, maxPredictions=5)\n"
-        + "seg = engine.wordSegmentation('میںنےکھایاکتاب')\n"
+        + "seg = engine.segmentWords('میںنےکھایاکتاب')\n"
         + "print(json.dumps({'exact': [i._asdict() for i in exact],"
         + " 'oneEdit': [i._asdict() for i in oneEdit], 'seg': seg,"
         + " 'hasDunya': engine.hasWord('دنیا'), 'hasZrort': engine.hasWord('ضرورت')}))\n"
@@ -829,119 +829,119 @@ class TestRomanAlfaz:
 
         assert ra.hasWord("کتاب") is False
 
-    def testWordSegmentationSplitsRunTogetherWords(self):
+    def testSegmentWordsSplitsRunTogetherWords(self):
         """Verify run-together arabic-script text is split into dictionary words."""
         ra = RomanAlfaz([Vocabulary({"میں": 3, "نے": 2, "کھایا": 1})])
 
-        assert ra.wordSegmentation("میںنےکھایا") == "میں نے کھایا"
+        assert ra.segmentWords("میںنےکھایا") == "میں نے کھایا"
 
-    def testWordSegmentationPreservesEveryInputCodepoint(self):
+    def testSegmentWordsPreservesEveryInputCodepoint(self):
         """Verify the result is the input plus spaces only: diacritics, tatweel,
         punctuation, and digits survive untouched."""
         ra = RomanAlfaz([Vocabulary({"میں": 3, "نے": 2})])
 
-        assert ra.wordSegmentation("مِیںنے") == "مِیں نے"
-        assert ra.wordSegmentation("مـیںنے") == "مـیں نے"
-        assert ra.wordSegmentation("میں،نے") == "میں، نے"
-        assert ra.wordSegmentation("میں1نے") == "میں1 نے"
+        assert ra.segmentWords("مِیںنے") == "مِیں نے"
+        assert ra.segmentWords("مـیںنے") == "مـیں نے"
+        assert ra.segmentWords("میں،نے") == "میں، نے"
+        assert ra.segmentWords("میں1نے") == "میں1 نے"
 
-    def testWordSegmentationResultIsInputPlusInsertedSpacesOnly(self):
+    def testSegmentWordsResultIsInputPlusInsertedSpacesOnly(self):
         """Verify the invariant: stripping the spaces from the result yields the
         input exactly, so no codepoint is folded, dropped, or reordered."""
         ra = RomanAlfaz([Vocabulary({"میں": 3, "نے": 2, "کھایا": 1})])
 
         phrase = "مِیں،نےکھایا1"
 
-        assert ra.wordSegmentation(phrase).replace(" ", "") == phrase
+        assert ra.segmentWords(phrase).replace(" ", "") == phrase
 
-    def testWordSegmentationNeverInsertsBesideExistingWhitespace(self):
+    def testSegmentWordsNeverInsertsBesideExistingWhitespace(self):
         """Verify existing spaces are honored as boundaries, and a whitespace run
         is preserved rather than collapsed."""
         ra = RomanAlfaz([Vocabulary({"میں": 3, "نے": 2})])
 
-        assert ra.wordSegmentation("میں  نے") is None
-        assert ra.wordSegmentation(" میں نے ") is None
+        assert ra.segmentWords("میں  نے") is None
+        assert ra.segmentWords(" میں نے ") is None
 
-    def testWordSegmentationNoneWhenNothingToInsert(self):
+    def testSegmentWordsNoneWhenNothingToInsert(self):
         """Verify None means there is nothing to insert, so callers do not have
         to compare the result against the input."""
         ra = RomanAlfaz([Vocabulary({"میں": 3, "نے": 2})])
 
-        assert ra.wordSegmentation("میں") is None
-        assert ra.wordSegmentation("میں نے") is None
+        assert ra.segmentWords("میں") is None
+        assert ra.segmentWords("میں نے") is None
 
-    def testWordSegmentationEmptyEngineReturnsNone(self):
+    def testSegmentWordsEmptyEngineReturnsNone(self):
         """Verify an engine with no vocabularies returns None instead of failing
         (upstream raises StopIteration on an empty dictionary)."""
         ra = RomanAlfaz(vocabularies=[], includeBuiltIn=False)
 
-        assert ra.wordSegmentation("میںنے") is None
+        assert ra.segmentWords("میںنے") is None
 
-    def testWordSegmentationEmptyAndNormalizationEmptyPhrases(self):
+    def testSegmentWordsEmptyAndNormalizationEmptyPhrases(self):
         """Verify empty input and input that normalizes to empty both return None."""
         ra = RomanAlfaz([Vocabulary({"میں": 3})])
 
-        assert ra.wordSegmentation("") is None
-        assert ra.wordSegmentation("\u0640") is None  # ARABIC TATWEEL only
+        assert ra.segmentWords("") is None
+        assert ra.segmentWords("\u0640") is None  # ARABIC TATWEEL only
 
-    def testWordSegmentationTracksVocabularyMutations(self):
+    def testSegmentWordsTracksVocabularyMutations(self):
         """Verify the segmentation index is rebuilt with every vocabulary mutation."""
         v = Vocabulary({"میں": 3})
         ra = RomanAlfaz([v], includeBuiltIn=False)
 
         # "کھایا" is unknown yet, so its tail is split at the longest known word
-        before = ra.wordSegmentation("میںنےکھایا")
+        before = ra.segmentWords("میںنےکھایا")
         v.add("کھایا", 1)
 
-        after = ra.wordSegmentation("میںنےکھایا")
+        after = ra.segmentWords("میںنےکھایا")
 
         assert before != after
         assert after == "میں نے کھایا"
 
-    def testWordSegmentationMaxSegmentLengthNoneMatchesDefault(self):
+    def testSegmentWordsMaxSegmentLengthNoneMatchesDefault(self):
         """Verify an explicit None ceiling behaves exactly like omitting it."""
         ra = RomanAlfaz([Vocabulary({"میں": 3, "نے": 2, "کھایا": 1})])
 
-        assert ra.wordSegmentation("میںنےکھایا", None) == ra.wordSegmentation("میںنےکھایا")
+        assert ra.segmentWords("میںنےکھایا", None) == ra.segmentWords("میںنےکھایا")
 
-    def testWordSegmentationMaxSegmentLengthCanKeepUnknownRunWhole(self):
+    def testSegmentWordsMaxSegmentLengthCanKeepUnknownRunWhole(self):
         """Verify a ceiling above the dictionary's longest word lets a long unknown
         run stand as one segment instead of being chopped at the window."""
         ra = RomanAlfaz([Vocabulary({"کتاب": 10})], includeBuiltIn=False)
 
         # The longest dictionary word is 4 characters, so the default window
         # splits the 7-character run
-        assert ra.wordSegmentation("اٹکجھڑپ") == "اٹک جھڑپ"
-        assert ra.wordSegmentation("اٹکجھڑپ", maxSegmentLength=12) is None
+        assert ra.segmentWords("اٹکجھڑپ") == "اٹک جھڑپ"
+        assert ra.segmentWords("اٹکجھڑپ", maxSegmentLength=12) is None
 
-    def testWordSegmentationMaxSegmentLengthForcesFinerSplits(self):
+    def testSegmentWordsMaxSegmentLengthForcesFinerSplits(self):
         """Verify a ceiling below the dictionary's longest word splits more finely,
         because longer parts are never considered."""
         ra = RomanAlfaz([Vocabulary({"میں": 3, "نے": 2})])
 
-        assert ra.wordSegmentation("میںنے") == "میں نے"
-        assert ra.wordSegmentation("میںنے", maxSegmentLength=2) == "م یں نے"
-        assert ra.wordSegmentation("میںنے", maxSegmentLength=1) == "م ی ں ن ے"
+        assert ra.segmentWords("میںنے") == "میں نے"
+        assert ra.segmentWords("میںنے", maxSegmentLength=2) == "م یں نے"
+        assert ra.segmentWords("میںنے", maxSegmentLength=1) == "م ی ں ن ے"
 
-    def testWordSegmentationMaxSegmentLengthMustBePositive(self):
+    def testSegmentWordsMaxSegmentLengthMustBePositive(self):
         """Verify a non-positive ceiling is rejected with an AssertionError instead
         of surfacing symspell's StopIteration."""
         ra = RomanAlfaz([Vocabulary({"میں": 3, "نے": 2})])
 
         with pytest.raises(AssertionError):
-            ra.wordSegmentation("میںنے", maxSegmentLength=0)
+            ra.segmentWords("میںنے", maxSegmentLength=0)
 
         with pytest.raises(AssertionError):
-            ra.wordSegmentation("میںنے", maxSegmentLength=-1)
+            ra.segmentWords("میںنے", maxSegmentLength=-1)
 
-    def testWordSegmentationPreservesInputUnderMaxSegmentLength(self):
+    def testSegmentWordsPreservesInputUnderMaxSegmentLength(self):
         """Verify the input-plus-spaces invariant holds at every ceiling."""
         ra = RomanAlfaz([Vocabulary({"میں": 3, "نے": 2, "کھایا": 1})])
 
         phrase = "مِیںنےکھایا"
 
         for ceiling in (1, 2, 3, 50):
-            result = ra.wordSegmentation(phrase, maxSegmentLength=ceiling)
+            result = ra.segmentWords(phrase, maxSegmentLength=ceiling)
             assert result is None or result.replace(" ", "") == phrase
 
     def testRecompileFailureLeavesArabicSegmentationIndexIntact(self):
@@ -949,13 +949,13 @@ class TestRomanAlfaz:
         segmentation index intact."""
         v1 = Vocabulary({"میں": 3, "نے": 2})
         ra = RomanAlfaz([v1])
-        assert ra.wordSegmentation("میںنے") == "میں نے"
+        assert ra.segmentWords("میںنے") == "میں نے"
 
         bad = Vocabulary({"abc": 1})  # Latin chars are outside the Arabic->Roman map
         with pytest.raises(AssertionError):
             ra.addVocabulary(bad)
 
-        assert ra.wordSegmentation("میںنے") == "میں نے"
+        assert ra.segmentWords("میںنے") == "میں نے"
 
     def testRomanWordLengthStatsForKnownVocabulary(self):
         """Verify min/max roman word length are computed correctly for a known vocabulary."""
@@ -1429,7 +1429,7 @@ class TestBuiltInSeeding:
         assert len(ra.romanUrduSymSpell.words) == 0
         assert ra.minRomanWordLength is None
         assert ra.hasWord("کتاب") is False
-        assert ra.wordSegmentation("میںنے") is None
+        assert ra.segmentWords("میںنے") is None
 
     def testEmptyListSeedsBuiltInInternally(self):
         """An empty custom list seeds the built-in, which never appears in vocabularies."""
@@ -1546,8 +1546,8 @@ class TestDeltaEquivalence:
         for query in ("klam", "kalam", "kitab", "aa"):
             assert ra.suggest(query, distance=2) == empty.suggest(query, distance=2)
         assert (
-            ra.wordSegmentation(BACKBONE_SEGMENTATION_PHRASE)
-            == empty.wordSegmentation(BACKBONE_SEGMENTATION_PHRASE)
+            ra.segmentWords(BACKBONE_SEGMENTATION_PHRASE)
+            == empty.segmentWords(BACKBONE_SEGMENTATION_PHRASE)
         )
 
     @pytest.mark.parametrize("includeBuiltIn", [True, False])
