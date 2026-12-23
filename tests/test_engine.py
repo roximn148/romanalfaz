@@ -335,6 +335,15 @@ class TestVocabulary:
             v.add("\u064e")  # ARABIC FATHA only
         assert len(v.counter) == 0
 
+    def testInitRejectsNonPositiveValues(self):
+        """The data dict is fenced like add: values must be positive integers."""
+        with pytest.raises(AssertionError):
+            Vocabulary({"کتاب": 0})
+        with pytest.raises(AssertionError):
+            Vocabulary({"کتاب": -5})
+        with pytest.raises(AssertionError):
+            Vocabulary({"کتاب": 1.5})
+
     def testInitRejectsNormalizeToEmpty(self):
         """The data dict is fenced like add: keys that normalize to empty are rejected."""
         with pytest.raises(AssertionError):
@@ -1289,6 +1298,12 @@ class TestRomanAlfaz:
         first = RomanAlfaz()
         second = RomanAlfaz()
         before = second.suggest("aa")
+
+        # The artifact payload must not alias mutable state across engines:
+        # each install builds fresh dictionaries and a fresh reverse mapping.
+        assert first._reverseMapping is not second._reverseMapping
+        assert first.romanUrduSymSpell.words is not second.romanUrduSymSpell.words
+        assert first.arabicUrduSymSpell.words is not second.arabicUrduSymSpell.words
 
         # The built-in is frozen seed state with no mutation surface, so the
         # only mutation channel is a custom vocabulary attached to one engine.

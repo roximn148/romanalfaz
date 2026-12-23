@@ -240,9 +240,10 @@ class Vocabulary:
 
     Mutation observation: every actual mutation fires change notifications
     to the callbacks registered in ``onChangeCallbacks``, the observer
-    registration seam. ``RomanAlfaz`` uses it to attach and detach its own
-    ``_recompileLookup`` observer; attach each observer at most once, since
-    duplicate entries fire duplicate notifications.
+    registration seam. ``RomanAlfaz`` uses it to attach and detach one
+    per-vocabulary delta callback that applies the mutation's contribution
+    difference to the live index; duplicate registrations are harmless —
+    the extra firing diffs the snapshot against itself and changes nothing.
     """
 
     # --------------------------------------------------------------------------
@@ -254,11 +255,16 @@ class Vocabulary:
 
         Raises:
             AssertionError: If `data` contains a key that normalizes to empty,
-                since such a key cannot represent a word.
+                since such a key cannot represent a word, or if `data`
+                contains a value that is not a positive integer, matching
+                :py:meth:`add`'s count contract.
         """
         assert data is None or all(len(normalize(w)) > 0 for w in data), (
             "data keys must normalize to non-empty words"
         )
+        assert data is None or all(
+            isinstance(count, int) and count >= 1 for count in data.values()
+        ), "data values must be positive integers"
         self.counter = Counter(data) if data else Counter()
         self.completed = set()
         self.onChangeCallbacks: list[Callable[[], None]] = []
@@ -742,8 +748,8 @@ class RomanAlfaz:
 
         Sets up the underlying SymSpell fuzzy logic core, initializes the
         structural reverse-mapping lookup, seeds the built-in baseline when
-        requested, and hooks into any provided source vocabularies to kick
-        off the baseline index compilation. The built-in path first tries the
+        requested, and hooks into any provided source vocabularies so their
+        contributions apply to the index. The built-in path first tries the
         bundled precompiled index artifact; any artifact problem degrades
         silently to compiling the bundled list, so the default cold start is
         faster without changing behavior.
@@ -763,8 +769,8 @@ class RomanAlfaz:
 
         # Initialize the second SymSpell engine, keyed by the normalized
         # arabic-script words of the aggregate vocabulary, which backs
-        # wordSegmentation. _recompileLookup rebuilds it alongside
-        # self.romanUrduSymSpell.
+        # wordSegmentation. The mutation-delta path keeps it in sync with
+        # self.romanUrduSymSpell; the oracle rebuild reproduces both.
         self.arabicUrduSymSpell = SymSpell(distance_comparer=_newEditDistance())
 
         # Create a many-to-many mapping structure (specifically, a dictionary of sets)
@@ -1353,7 +1359,7 @@ class RomanAlfaz:
         Example:
             >>> from romanalfaz import RomanAlfaz, Script
             >>> from romanalfaz.engine import Vocabulary
-            >>> ra = RomanAlfaz(vocabularies=[Vocabulary({کتاب: 10})])
+            >>> ra = RomanAlfaz(vocabularies=[Vocabulary({"کتاب": 10})], includeBuiltIn=False)
             >>> ra.suggest("kitab")[0]
             [Suggestion(arabic='کتاب', encodedRoman='KTAB', frequency=10)]
             >>> ra.suggest('کتاب', script=Script.ARABIC)[0]
@@ -1525,7 +1531,7 @@ class RomanAlfaz:
         Example:
             >>> from romanalfaz import RomanAlfaz
             >>> from romanalfaz.engine import Vocabulary
-            >>> ra = RomanAlfaz(vocabularies=[Vocabulary({"کتاب": 10})])
+            >>> ra = RomanAlfaz(vocabularies=[Vocabulary({"کتاب": 10})], includeBuiltIn=False)
             >>> ra.hasWord("کتاب")
             True
             >>> ra.hasWord("قلم")
