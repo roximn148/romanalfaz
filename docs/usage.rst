@@ -54,9 +54,12 @@ or non-standard phonetic spellings.
 
 Built-in Vocabulary
 -------------------
-Instantiating the class automatically loads the include baseline, 5000-word
-vocabulary. You can also provide a bigger and more comprehensive or domain-
-specific vocabulary to use.
+Instantiating the class seeds the built-in baseline — the 5000-word
+vocabulary — as engine-private frozen state: it is never exposed through
+``vocabularies`` (which lists custom vocabularies only), never mutated, and
+paid once at init. Explicitly passed vocabularies compose additively with
+the base. Pass ``includeBuiltIn=False`` to make the given list the engine's
+only source.
 
 Word-Level Inputs
 -----------------
@@ -123,10 +126,62 @@ Batch Transliteration
 
 Configuration and Customization
 ================================================================================
-You can override or supplement the default dictionary with your own specialized
-precompiled vocabulary list or frequency dictionary.
+You can supplement the built-in baseline with your own specialized
+precompiled vocabulary list or frequency dictionary, or make your list the
+engine's only source.
 
-.. todo:: Add instructions on how manage multiple vocabularies.
+Custom vocabularies attach through
+:py:meth:`~romanalfaz.engine.RomanAlfaz.addVocabulary`:
+
+.. code-block:: python
+
+    from romanalfaz import RomanAlfaz
+    from romanalfaz.engine import Vocabulary
+
+    domain = Vocabulary.load("domain.sym")
+    ra = RomanAlfaz()
+    ra.addVocabulary(domain)
+
+    domain.add("کتاب", 10)   # applies through a contribution delta
+
+Every mutation of an attached vocabulary re-projects that vocabulary and
+applies the difference to the live index. The cost is O(the notifying
+vocabulary), independent of the built-in base: a loop of single ``add``
+calls costs O(loop), not O(loop × dictionary size). ``setCompleted``
+toggles are index no-ops — they fire the change notification but touch no
+index structure.
+
+Migrating to built-in seeding
+-----------------------------
+The built-in baseline used to be an attached ``Vocabulary`` visible through
+``vocabularies``. It is now engine-private seed state. The full inventory
+of what changed:
+
+.. list-table:: Breaking changes under built-in seeding
+   :header-rows: 1
+   :widths: 32 30 38
+
+   * - Today
+     - New
+     - Migration
+   * - ``RomanAlfaz()`` — built-in attached, ``vocabularies`` len 1
+     - Built-in seeded, not exposed, len 0
+     - None for construction; code indexing ``vocabularies`` changes
+   * - ``RomanAlfaz([])`` — empty engine
+     - Seeds the built-in
+     - Empty engine = ``RomanAlfaz(includeBuiltIn=False)``
+   * - ``RomanAlfaz([custom])`` — custom only
+     - Silently gains the built-in words
+     - ``includeBuiltIn=False`` to keep custom-only
+   * - ``removeVocabulary(builtInVocab)``
+     - Not possible — built-in not in the list
+     - n/a
+   * - Baseline content passed as a custom vocabulary
+     - Additive double-count with the base
+     - ``includeBuiltIn=False`` if it should be the sole source
+
+The package is in alpha; alpha SemVer covers these breaking changes, and
+the version bump follows the project's release flow.
 
 Common Errors & Troubleshooting
 ================================================================================

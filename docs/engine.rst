@@ -20,14 +20,25 @@ normalization pipeline and then the Tafseer encoding rules. That produces the
 roman key SymSpell stores. The engine keeps the word as written in the file and
 returns that spelling in :py:attr:`~romanalfaz.engine.Suggestion.arabic`.
 
+The built-in baseline is seeded once at init: the engine installs the bundled
+precompiled index when it is usable, and falls back silently to compiling the
+bundled word list when it is not. The base is engine-private state — it is
+not exposed through :py:attr:`~romanalfaz.engine.RomanAlfaz.vocabularies`
+and never re-processed. Custom vocabularies are the mutable surface: a
+mutation re-projects the notifying vocabulary and applies the difference to
+the live index, costing O(the notifying vocabulary) and never touching the
+base.
+
 You maintain the arabic spellings in the vocabulary file. The engine does not
 clean or rewrite them, and it does not choose a canonical spelling;
 normalization supplies the lookup key, and the engine returns the stored word.
 The engine fences malformed entries it cannot index:
 :py:meth:`~romanalfaz.engine.Vocabulary.add` rejects a word whose normalized
-form is empty, and the engine's index rebuild raises an
-``AssertionError`` when a word contains characters outside the Arabic-to-Roman
-map. The fence stops malformed data. Repair stays your job.
+form is empty, and the engine raises an ``AssertionError`` when a word
+contains characters outside the Arabic-to-Roman map. The assertion surfaces
+from the mutation that introduced the word, before any index state changes:
+the previously compiled index stays intact. The fence stops malformed data.
+Repair stays your job.
 
 Cleaning belongs before the load. Two entries can share a roman key and have
 different arabic spellings; the engine returns the spellings it read.
@@ -49,7 +60,7 @@ returns those spellings as written.
    from romanalfaz.engine import Vocabulary
 
    vocabulary = Vocabulary.load("words.normalized.sym")
-   engine = RomanAlfaz(vocabularies=[vocabulary])
+   engine = RomanAlfaz(vocabularies=[vocabulary], includeBuiltIn=False)
 
    engine.getBestMatch("kitab").arabic
    # 'کتاب', the spelling stored in words.normalized.sym

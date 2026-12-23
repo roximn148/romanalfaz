@@ -14,7 +14,7 @@ The package exposes a single public entry point: the `RomanAlfaz` class.
 ## Repository Layout
 
 - `src/romanalfaz/` — package source
-  - `engine.py` — `RomanAlfaz`, `Vocabulary`, `Suggestion` (public API)
+  - `engine.py` — `RomanAlfaz`, `Vocabulary`, `Suggestion` (public API); the built-in baseline is seeded here as engine-private frozen state (`includeBuiltIn`)
   - `algorithm.py` — Tafseer transliteration rules (`tafseerUrduRm2Rm`, `tafseerUrduAr2Rm`) and permutation helpers
   - `normalization.py` — registry of the normalization methods
   - `urduspell.py` — UrduSpell `normalize` pipeline (variant folding, ligatures, cross-lingual substitution)
@@ -61,6 +61,6 @@ Follow the existing in-file conventions exactly; they are deliberate:
 ## Notes
 
 - `RomanAlfaz.suggest()` returns a 3-tuple of tiers (exact / 1-edit / 2-edit) of `Suggestion` NamedTuples; tier semantics are documented in `README.md` and `docs/`.
-- `Vocabulary` instances are observed by `RomanAlfaz` (observer pattern); mutations trigger `RomanAlfaz._recompileLookup`. When touching `Vocabulary` or `RomanAlfaz` internals, keep the observer contract intact.
+- `Vocabulary` instances are observed by `RomanAlfaz` (observer pattern); mutations apply per-vocabulary contribution deltas (cost O(vocabulary), independent of the built-in base). `_recompileLookup` is retained only as the full-rebuild oracle — runtime never routes through it (canary-pinned). The built-in is engine-private seed state, not a `Vocabulary`. When touching `Vocabulary` or `RomanAlfaz` internals, keep the observer contract intact (the zero-arg `onChangeCallbacks` seam is unchanged).
 - The package defines its public surface explicitly: `romanalfaz/__init__.py`'s `__all__` lists the package interface, every submodule is public with its documented names, and everything else is `_`-prefixed private. Add new names to the private side by default; promote one to public only with a documented reason.
 - The docs are the public API reference; keep `docs/`, `README.md`, and this file in sync when behavior or signatures change.

@@ -98,7 +98,7 @@ The `romanalfaz` package provides the `RomanAlfaz` class as a centralized,
 easy-to-use interface for text transliterations.
 
 ### Initialization and Input
-* **Built-in Vocabulary**: Instantiating the class automatically loads the include baseline, 5000-word vocabulary.
+* **Built-in Vocabulary**: Instantiating the class seeds the built-in baseline — the 5000-word vocabulary — as engine-private frozen state: it is never exposed through `vocabularies` (which lists custom vocabularies only), never mutated, and paid once at init. Pass `includeBuiltIn=False` to make the given list the engine's only source. The docs' Usage page carries the migration notes (*Migrating to built-in seeding*).
 * **Word-Level Inputs**: The `RomanAlfaz.suggest()` function processes _single words only_. It is
 your responsibility to tokenize sentences or larger paragraphs into individual words
 before passing them to the function.
@@ -162,7 +162,7 @@ overrides that bound:
 
 ```python
 >>> from romanalfaz.engine import Vocabulary
->>> sparse = RomanAlfaz(vocabularies=[Vocabulary({'کتاب': 10})])
+>>> sparse = RomanAlfaz(vocabularies=[Vocabulary({'کتاب': 10})], includeBuiltIn=False)
 
 # the window is 4, so the 7-character run is chopped
 >>> sparse.wordSegmentation('اٹکجھڑپ')

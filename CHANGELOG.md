@@ -21,6 +21,19 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   `urduspell.normalize` and `collation.urduSpellCollationKey` are now memoized,
   and the fast Damerau-Osa comparer imports `editdistpy` once at module load
   instead of on every distance call. Output is unchanged.
+- Built-in baseline is engine-private seeded state instead of an attached
+  `Vocabulary` (breaking, covered by alpha SemVer): `vocabularies` lists
+  custom vocabularies only (`len(RomanAlfaz().vocabularies)` is 0, was 1),
+  `RomanAlfaz([])` seeds the built-in — an empty engine is now
+  `RomanAlfaz(includeBuiltIn=False)` — and explicit lists compose
+  additively with the base (use `includeBuiltIn=False` for custom-only).
+  Migration table: the docs usage page.
+- Vocabulary mutations apply per-vocabulary contribution deltas instead of
+  full index recompiles: a mutation costs O(the notifying vocabulary),
+  independent of the built-in base size, so a loop of `add` calls costs
+  O(loop) instead of O(loop × dictionary size); `setCompleted` toggles are
+  index no-ops; the unmapped-character `AssertionError` now surfaces from
+  the mutation's delta pre-pass, with the previously compiled index intact.
 
 ## [0.3.0a3] - 2026-12-21
 
