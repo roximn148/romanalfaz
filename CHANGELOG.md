@@ -9,10 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Added
 - Bundled precompiled default index (`DefaultIndex.raif`): the default-engine
-  cold start loads it instead of rebuilding (~117 ms → ~50 ms at 5k; expected
-  ~5–6× at the planned 100k scale — the 100k figure is an estimate from the
-  scaling probe, not a measurement of this feature). New `build-index` CLI
-  command; regenerate after any `.sym` change (guard test enforces).
+  cold start loads it instead of rebuilding it — about 1.8× faster at 5k
+  (~138 ms → ~76 ms), with the saving growing at larger dictionary sizes.
+  New `build-index` CLI command; regenerate after any `.sym` change
+  (guard test enforces).
 
 ### Changed
 - Cold start falls back silently to a full rebuild if the artifact is
