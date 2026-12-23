@@ -14,6 +14,7 @@ from unittest.mock import mock_open, patch
 
 import pytest
 
+from romanalfaz import DictionaryNotFoundError
 from romanalfaz._indexartifact import MAGIC, _IndexArtifact, loadArtifact, readHeader
 from romanalfaz.engine import (
     RomanAlfaz,
@@ -445,19 +446,12 @@ class TestSuggestion:
 # ******************************************************************************
 class TestRomanAlfaz:
 
-    def testDefaultVocabularyLoadsWhenNoneProvided(self):
-        """Verify that RomanAlfaz loads the default dictionary if input is omitted."""
+    def testDefaultConstructionSeedsBuiltInInternally(self):
+        """Verify that RomanAlfaz seeds the built-in baseline when input is omitted."""
         ra = RomanAlfaz(vocabularies=None)
-        assert len(ra.vocabularies) == 1
+        assert len(ra.vocabularies) == 0  # built-in is seed state, never exposed
         assert "KY" in ra.romanUrduSymSpell.words
         assert ra.romanUrduSymSpell.words["KE"] == 743949
-
-    def testEmptyVocabulariesListYieldsEmptyEngine(self):
-        """Verify that an explicit empty list yields an engine with no vocabularies."""
-        ra = RomanAlfaz(vocabularies=[])
-        assert len(ra.vocabularies) == 0
-        assert len(ra.romanUrduSymSpell.words) == 0
-        assert ra.hasWord("کتاب") is False
 
     def testDefaultConstructionNeverRecompiles(self):
         """The default wordlist path never routes through a full rebuild.
@@ -508,7 +502,7 @@ class TestRomanAlfaz:
         v1 = Vocabulary({"دنیا": 10, "وزیر": 5})
         v2 = Vocabulary({"دنیا": 5, "ضرورت": 2})
 
-        ra = RomanAlfaz([v1])
+        ra = RomanAlfaz([v1], includeBuiltIn=False)
 
         # Assert initial states
         assert ra.romanUrduSymSpell.words["DNYA"] == 10
@@ -534,7 +528,7 @@ class TestRomanAlfaz:
     def testRecompileFailureLeavesEngineStateIntact(self):
         """A recompile that fails mid-build leaves the previously compiled engine intact."""
         v1 = Vocabulary({"کتاب": 10})
-        ra = RomanAlfaz([v1])
+        ra = RomanAlfaz([v1], includeBuiltIn=False)
         bad = Vocabulary({"abc": 1})  # Latin chars are outside the Arabic->Roman map
         with pytest.raises(AssertionError):
             ra.addVocabulary(bad)
@@ -558,7 +552,7 @@ class TestRomanAlfaz:
         v1 = Vocabulary({"دنیا": 10, "وزیر": 5})
         v2 = Vocabulary({"دنیا": 5})
 
-        ra = RomanAlfaz([v1, v2])
+        ra = RomanAlfaz([v1, v2], includeBuiltIn=False)
         assert ra.romanUrduSymSpell.words["DNYA"] == 15
 
         # Remove the second vocabulary
@@ -571,7 +565,7 @@ class TestRomanAlfaz:
     def testVocabularyMutationsTriggerObserverUpdates(self):
         """Verify that direct mutations on Vocabulary instances notify listeners dynamically."""
         v1 = Vocabulary({"کتاب": 10})
-        ra = RomanAlfaz([v1])
+        ra = RomanAlfaz([v1], includeBuiltIn=False)
 
         assert ra.romanUrduSymSpell.words["KTAB"] == 10
 
@@ -599,7 +593,7 @@ class TestRomanAlfaz:
         v1 = Vocabulary({"کرون": 10})
         v2 = Vocabulary({"کروں": 20, "کرون": 5})
 
-        ra = RomanAlfaz([v1, v2])
+        ra = RomanAlfaz([v1, v2], includeBuiltIn=False)
 
         # Core engine gets the global cumulative weight across both strings (10 + 20 + 5)
         assert ra.romanUrduSymSpell.words["KRON"] == 35
@@ -617,7 +611,7 @@ class TestRomanAlfaz:
 
     def testHasWordReturnsFalseForAbsentWord(self):
         """Verify that hasWord reports False for a word that is not in the dictionary."""
-        ra = RomanAlfaz([Vocabulary({"کتاب": 10})])
+        ra = RomanAlfaz([Vocabulary({"کتاب": 10})], includeBuiltIn=False)
 
         assert ra.hasWord("قلم") is False
 
@@ -660,7 +654,7 @@ class TestRomanAlfaz:
     def testHasWordFlipsFalseAfterRemoveVocabulary(self):
         """Verify that removing the vocabulary holding a word makes hasWord report False."""
         v1 = Vocabulary({"کتاب": 10})
-        ra = RomanAlfaz([v1])
+        ra = RomanAlfaz([v1], includeBuiltIn=False)
 
         assert ra.hasWord("کتاب") is True
 
@@ -712,7 +706,7 @@ class TestRomanAlfaz:
     def testWordSegmentationEmptyEngineReturnsNone(self):
         """Verify an engine with no vocabularies returns None instead of failing
         (upstream raises StopIteration on an empty dictionary)."""
-        ra = RomanAlfaz(vocabularies=[])
+        ra = RomanAlfaz(vocabularies=[], includeBuiltIn=False)
 
         assert ra.wordSegmentation("میںنے") is None
 
@@ -726,7 +720,7 @@ class TestRomanAlfaz:
     def testWordSegmentationTracksVocabularyMutations(self):
         """Verify the segmentation index is rebuilt with every vocabulary mutation."""
         v = Vocabulary({"میں": 3})
-        ra = RomanAlfaz([v])
+        ra = RomanAlfaz([v], includeBuiltIn=False)
 
         # "کھایا" is unknown yet, so its tail is split at the longest known word
         before = ra.wordSegmentation("میںنےکھایا")
@@ -746,7 +740,7 @@ class TestRomanAlfaz:
     def testWordSegmentationMaxSegmentLengthCanKeepUnknownRunWhole(self):
         """Verify a ceiling above the dictionary's longest word lets a long unknown
         run stand as one segment instead of being chopped at the window."""
-        ra = RomanAlfaz([Vocabulary({"کتاب": 10})])
+        ra = RomanAlfaz([Vocabulary({"کتاب": 10})], includeBuiltIn=False)
 
         # The longest dictionary word is 4 characters, so the default window
         # splits the 7-character run
@@ -798,21 +792,24 @@ class TestRomanAlfaz:
 
     def testRomanWordLengthStatsForKnownVocabulary(self):
         """Verify min/max roman word length are computed correctly for a known vocabulary."""
-        ra = RomanAlfaz([Vocabulary({"کتاب": 10, "ضرورت": 2, "وزیر": 3, "دنیا": 5})])
+        ra = RomanAlfaz(
+            [Vocabulary({"کتاب": 10, "ضرورت": 2, "وزیر": 3, "دنیا": 5})],
+            includeBuiltIn=False,
+        )
         # roman encodings: کتاب->KTAB(4), ضرورت->ZRORT(5), وزیر->WZYR(4), دنیا->DNYA(4)
         assert ra.minRomanWordLength == 4
         assert ra.maxRomanWordLength == 5
 
     def testRomanWordLengthStatsEmptyEngine(self):
         """Verify min/max roman word length are None for an engine with no vocabularies."""
-        ra = RomanAlfaz(vocabularies=[])
+        ra = RomanAlfaz(vocabularies=[], includeBuiltIn=False)
         assert ra.minRomanWordLength is None
         assert ra.maxRomanWordLength is None
 
     def testRomanWordLengthStatsRefreshOnMutation(self):
         """Verify min/max roman word length update when an attached vocabulary is mutated."""
         v = Vocabulary({"کتاب": 10})  # KTAB(4)
-        ra = RomanAlfaz([v])
+        ra = RomanAlfaz([v], includeBuiltIn=False)
         assert ra.minRomanWordLength == 4
         assert ra.maxRomanWordLength == 4
         # Adding a longer roman word: ضرورت -> ZRORT(5)
@@ -824,7 +821,7 @@ class TestRomanAlfaz:
         """Verify min/max roman word length update when a vocabulary is removed."""
         v1 = Vocabulary({"کتاب": 10})  # KTAB(4)
         v2 = Vocabulary({"ضرورت": 2})  # ZRORT(5)
-        ra = RomanAlfaz([v1, v2])
+        ra = RomanAlfaz([v1, v2], includeBuiltIn=False)
         assert ra.minRomanWordLength == 4
         assert ra.maxRomanWordLength == 5
         ra.removeVocabulary(v2)
@@ -835,7 +832,7 @@ class TestRomanAlfaz:
         """Verify min/max roman word length are correct when arabic words share a roman key."""
         v1 = Vocabulary({"کرون": 10, "کتاب": 5})  # KRON(4), KTAB(4)
         v2 = Vocabulary({"کروں": 20, "ضرورت": 3})  # KRON(4), ZRORT(5)
-        ra = RomanAlfaz([v1, v2])
+        ra = RomanAlfaz([v1, v2], includeBuiltIn=False)
         # Aggregate roman keys: KRON(4) [کرون+کروں homonyms], KTAB(4), ZRORT(5)
         # min/max over the unique roman keys: min=4, max=5, unaffected by homonym count
         assert ra.minRomanWordLength == 4
@@ -844,7 +841,7 @@ class TestRomanAlfaz:
     def testRecompileFailureLeavesRomanWordLengthStatsIntact(self):
         """A recompile that fails mid-build leaves the previously committed stats intact."""
         v1 = Vocabulary({"کتاب": 10})  # KTAB(4)
-        ra = RomanAlfaz([v1])
+        ra = RomanAlfaz([v1], includeBuiltIn=False)
         assert ra.minRomanWordLength == 4
         assert ra.maxRomanWordLength == 4
         bad = Vocabulary({"abc": 1})  # Latin chars are outside the Arabic->Roman map
@@ -879,7 +876,7 @@ class TestRomanAlfaz:
 
     def testSuggestArabicScriptReturnsExactMatch(self):
         """suggest() with Script.ARABIC looks the word up in the arabic dictionary."""
-        ra = RomanAlfaz([Vocabulary({"کتاب": 10})])
+        ra = RomanAlfaz([Vocabulary({"کتاب": 10})], includeBuiltIn=False)
 
         exact, oneEdit, twoEdit = ra.suggest("کتاب", script=Script.ARABIC)
 
@@ -892,7 +889,7 @@ class TestRomanAlfaz:
     def testSuggestArabicScriptFoldsSurfaceVariants(self):
         """An arabic query in a different surface form still matches the stored word."""
         # Stored in base KAF form; normalization folds both spellings to one key.
-        ra = RomanAlfaz([Vocabulary({"كتاب": 10})])
+        ra = RomanAlfaz([Vocabulary({"كتاب": 10})], includeBuiltIn=False)
 
         exact, _, _ = ra.suggest("كتاﺐ", script=Script.ARABIC)
 
@@ -903,7 +900,7 @@ class TestRomanAlfaz:
     def testSuggestArabicScriptSumsFrequenciesOfSurfaceForms(self):
         """Surface forms that normalize alike share one entry with summed frequency."""
         v = Vocabulary({"کتاب": 10})
-        ra = RomanAlfaz([v])
+        ra = RomanAlfaz([v], includeBuiltIn=False)
         v.add("كتاﺐ", 3)
 
         exact, _, _ = ra.suggest("كتاﺐ", script=Script.ARABIC)
@@ -914,7 +911,7 @@ class TestRomanAlfaz:
 
     def testSuggestArabicScriptOneEditTier(self):
         """A one-edit miss on the arabic side lands in the second tier."""
-        ra = RomanAlfaz([Vocabulary({"کتاب": 10})])
+        ra = RomanAlfaz([Vocabulary({"کتاب": 10})], includeBuiltIn=False)
 
         exact, oneEdit, _ = ra.suggest("تاب", script=Script.ARABIC)
 
@@ -932,7 +929,7 @@ class TestRomanAlfaz:
         alphabetical order puts پا first (PEH ranks 5, THEH ranks 9). The
         collation tiebreak must yield the Urdu order.
         """
-        ra = RomanAlfaz([Vocabulary({"پا": 5, "ثا": 5})])
+        ra = RomanAlfaz([Vocabulary({"پا": 5, "ثا": 5})], includeBuiltIn=False)
 
         _, oneEdit, _ = ra.suggest("تا", script=Script.ARABIC)
 
@@ -950,7 +947,7 @@ class TestRomanAlfaz:
 
     def testSuggestArabicScriptEmptyEngineYieldsEmpty(self):
         """An engine with no vocabularies returns empty tiers on the arabic pathway."""
-        ra = RomanAlfaz(vocabularies=[])
+        ra = RomanAlfaz(vocabularies=[], includeBuiltIn=False)
 
         assert ra.suggest("کتاب", script=Script.ARABIC) == ([], [], [])
 
@@ -971,7 +968,7 @@ class TestRomanAlfaz:
 
     def testGetExactMatchesScriptArgument(self):
         """getExactMatches() forwards script to the arabic pathway."""
-        ra = RomanAlfaz([Vocabulary({"کتاب": 10})])
+        ra = RomanAlfaz([Vocabulary({"کتاب": 10})], includeBuiltIn=False)
 
         assert ra.getExactMatches("کتاب", script=Script.ARABIC) == [
             Suggestion(arabic="کتاب", encodedRoman="KTAB", frequency=10)
@@ -979,7 +976,7 @@ class TestRomanAlfaz:
 
     def testGetBestMatchScriptArgument(self):
         """getBestMatch() returns the arabic pathway's best match, or None."""
-        ra = RomanAlfaz([Vocabulary({"کتاب": 10})])
+        ra = RomanAlfaz([Vocabulary({"کتاب": 10})], includeBuiltIn=False)
 
         assert ra.getBestMatch("کتاب", script=Script.ARABIC) == Suggestion(
             arabic="کتاب", encodedRoman="KTAB", frequency=10
@@ -1035,34 +1032,39 @@ class TestRomanAlfaz:
         )
 
     def testArtifactPathPreservesObserverContract(self):
-        """Mutation-driven rebuilds work on an artifact-installed engine.
+        """Mutation-driven deltas work on an artifact-installed engine.
 
-        Catches: the artifact path attaching the vocabulary without the
-        observer callback, or an index that ignores mutations after install.
+        Catches: the artifact path breaking the observer contract, or an
+        index that ignores mutations after install, or a detach that strips
+        built-in words along with the custom vocabulary.
         """
         ra = RomanAlfaz()
+        assert ra.vocabularies == ()  # built-in is seed state, never attached
+        vocab = Vocabulary({"کتاب": 10})
+        ra.addVocabulary(vocab)
         assert len(ra.vocabularies) == 1
-        vocab = ra.vocabularies[0]
-        word = _firstBundledWord()
 
-        assert ra.hasWord(word)
-        vocab.remove(word)
-        assert not ra.hasWord(word)
-        vocab.add(word, 1)
-        assert ra.hasWord(word)
+        word = _firstBundledWord()
+        assert ra.hasWord(word)  # built-in word indexed from the artifact
+        # ATK (اٹک) is outside the built-in, so the flip is driven purely by
+        # the custom vocabulary's contribution.
+        vocab.add("اٹک", 3)
+        assert ra.hasWord("اٹک")  # custom mutation lands through the delta
+        vocab.remove("اٹک")
+        assert not ra.hasWord("اٹک")
 
         ra.removeVocabulary(vocab)
         assert ra.vocabularies == ()
+        assert ra.hasWord(word)  # base unaffected by the detach
 
     def testReAddingAttachedVocabularyDoesNotRebuild(self):
         """Re-adding an attached vocabulary is a no-op: no rebuild, no churn.
 
-        Catches: the pre-split guard semantics regressing — a duplicate
-        addVocabulary call used to skip the rebuild entirely; the artifact
-        split must not turn that no-op into a full rebuild.
+        Catches: the guard semantics regressing — a duplicate addVocabulary
+        call must not attach a second callback or fire a second delta.
         """
         ra = RomanAlfaz()
-        vocab = ra.vocabularies[0]
+        vocab = Vocabulary({"کتاب": 5})
         calls = []
         original = RomanAlfaz._recompileLookup
 
@@ -1071,6 +1073,7 @@ class TestRomanAlfaz:
             return original(self)
 
         with patch.object(RomanAlfaz, "_recompileLookup", counting):
+            ra.addVocabulary(vocab)
             ra.addVocabulary(vocab)
 
         assert calls == []
@@ -1100,11 +1103,12 @@ class TestRomanAlfaz:
         exact, _, _ = ra.suggest("kitab")
         assert exact
 
-    def testExplicitVocabulariesBypassArtifactLoader(self, monkeypatch):
-        """Explicit vocabularies never consult the bundled artifact.
+    def testArtifactLoaderConsultedOnlyWhenBuiltInIncluded(self, monkeypatch):
+        """The bundled artifact is consulted exactly when the built-in is included.
 
-        Catches: the artifact path leaking into explicit constructions, where
-        the caller's vocabulary state must always win.
+        Catches: the artifact path leaking into includeBuiltIn=False
+        constructions, or a built-in seed that skips the artifact when
+        included.
         """
         calls: list = []
         monkeypatch.setattr(
@@ -1112,10 +1116,11 @@ class TestRomanAlfaz:
             lambda symPath: calls.append(symPath),
         )
 
-        RomanAlfaz(vocabularies=[Vocabulary({"کتاب": 10})])
-        RomanAlfaz(vocabularies=[])
-
+        RomanAlfaz(vocabularies=[Vocabulary({"کتاب": 10})], includeBuiltIn=False)
         assert calls == []
+
+        RomanAlfaz(vocabularies=[Vocabulary({"کتاب": 10})])
+        assert len(calls) == 1
 
     def testArtifactEnginesAreIndependentInOneProcess(self):
         """Two default engines share no mutable state.
@@ -1127,7 +1132,11 @@ class TestRomanAlfaz:
         second = RomanAlfaz()
         before = second.suggest("aa")
 
-        first.vocabularies[0].add(_firstBundledWord(), 1)
+        # The built-in is frozen seed state with no mutation surface, so the
+        # only mutation channel is a custom vocabulary attached to one engine.
+        vocab = Vocabulary({"کتاب": 10})
+        first.addVocabulary(vocab)
+        vocab.add("دنیا", 3)
 
         assert second.suggest("aa") == before
 
@@ -1188,7 +1197,7 @@ class TestDeltaMutations:
     def testZeroAggregateDeletionRemovesWord(self):
         """Removing the last contributor deletes the word instead of leaving zero frequency."""
         v = Vocabulary({"کلام": 5})
-        ra = RomanAlfaz([v])
+        ra = RomanAlfaz([v], includeBuiltIn=False)
         assert ra.hasWord("کلام")
         v.remove("کلام")
         assert not ra.hasWord("کلام")
@@ -1200,7 +1209,7 @@ class TestDeltaMutations:
         """A shared roman key survives a decrement while another contributor remains."""
         v1 = Vocabulary({"کتاب": 10})
         v2 = Vocabulary({"کتاب": 5})
-        ra = RomanAlfaz([v1, v2])
+        ra = RomanAlfaz([v1, v2], includeBuiltIn=False)
         assert ra.romanUrduSymSpell.words["KTAB"] == 15
         v2.remove("کتاب")
         assert ra.romanUrduSymSpell.words["KTAB"] == 10   # v1 still contributes; key survives
@@ -1218,7 +1227,7 @@ class TestDeltaMutations:
     def testUnmappedCharMutationLeavesStateIntact(self):
         """An unmapped word raises from the mutation with the prior engine state intact."""
         v = Vocabulary({"کتاب": 10})
-        ra = RomanAlfaz([v])
+        ra = RomanAlfaz([v], includeBuiltIn=False)
         with pytest.raises(AssertionError, match="abc"):
             v.add("abc", 1)                               # pre-pass raises; nothing applied
         assert ra.romanUrduSymSpell.words["KTAB"] == 10
@@ -1229,13 +1238,63 @@ class TestDeltaMutations:
 
     def testAddVocabularyInvalidLeavesVocabUnattached(self):
         """An invalid vocabulary raises before attachment: no tracking, no callback, no churn."""
-        ra = RomanAlfaz([Vocabulary({"کتاب": 10})])
+        ra = RomanAlfaz([Vocabulary({"کتاب": 10})], includeBuiltIn=False)
         bad = Vocabulary({"abc": 1})
         with pytest.raises(AssertionError, match="abc"):
             ra.addVocabulary(bad)
         assert bad not in ra.vocabularies
         assert bad.onChangeCallbacks == []
         assert ra.romanUrduSymSpell.words["KTAB"] == 10
+
+
+# ******************************************************************************
+class TestBuiltInSeeding:
+    def testIncludeBuiltInFalseYieldsEmptyEngine(self):
+        """includeBuiltIn=False with no customs yields a genuinely empty engine."""
+        ra = RomanAlfaz(includeBuiltIn=False)
+        assert ra.vocabularies == ()
+        assert len(ra.romanUrduSymSpell.words) == 0
+        assert ra.minRomanWordLength is None
+        assert ra.hasWord("کتاب") is False
+        assert ra.wordSegmentation("میںنے") is None
+
+    def testEmptyListSeedsBuiltInInternally(self):
+        """An empty custom list seeds the built-in, which never appears in vocabularies."""
+        ra = RomanAlfaz([])
+        assert ra.vocabularies == ()                     # built-in never exposed
+        assert "KY" in ra.romanUrduSymSpell.words        # but its words are indexed
+        exact, _, _ = ra.suggest("kya")
+        assert exact
+
+    def testListConstructionSeedsBuiltInAdditively(self):
+        """Baseline content passed as a custom vocabulary composes additively with the base."""
+        base = RomanAlfaz()
+        ra = RomanAlfaz([Vocabulary({"کتاب": 10})])
+        assert ra.romanUrduSymSpell.words["KTAB"] == base.romanUrduSymSpell.words["KTAB"] + 10
+
+    def testBuiltInCounterRetainedForOracle(self):
+        """The base word data is retained engine-internally for the full-rebuild oracle."""
+        ra = RomanAlfaz()
+        assert ra._builtInCounter is not None
+        assert sum(ra._builtInCounter.values()) > 0
+
+    def testSeedFailureRaisesDictionaryNotFoundError(self, monkeypatch):
+        """A failing bundled-vocabulary load raises DictionaryNotFoundError; the flag skips it."""
+        def boom(*args, **kwargs):
+            raise OSError("missing")
+        monkeypatch.setattr(Vocabulary, "load", boom)
+        with pytest.raises(DictionaryNotFoundError):
+            RomanAlfaz()
+        RomanAlfaz(includeBuiltIn=False)                 # the flag skips the load entirely
+
+    def testFallbackSeedMatchesArtifactSeed(self):
+        """The fallback compile and the artifact install produce equal seed state."""
+        # Scoped stub: only the fallback construction must skip the artifact;
+        # a whole-test patch would build both engines via the fallback.
+        with patch("romanalfaz.engine.loadDefaultIndex", lambda symPath: None):
+            fallback = RomanAlfaz()
+        artifact = RomanAlfaz()
+        assert _deltaStructures(fallback) == _deltaStructures(artifact)
 
 
 # ******************************************************************************

@@ -158,6 +158,10 @@ def _buildDefaultIndexArtifact(symPath: Path) -> bytes:
     The container's header hashes ``symPath``'s content, so the artifact is
     only accepted while it matches the vocabulary file it was built from.
 
+    The engine is constructed with ``includeBuiltIn=False``: the builder
+    compiles only the given file, and seeding the built-in would
+    double-count the bundled word list.
+
     Args:
         symPath (Path): The vocabulary file to compile.
 
@@ -172,7 +176,7 @@ def _buildDefaultIndexArtifact(symPath: Path) -> bytes:
             romanization map, or a dictionary blob is not bytes.
     """
     vocab = Vocabulary.load(str(symPath))
-    ra = RomanAlfaz(vocabularies=[vocab])
+    ra = RomanAlfaz(vocabularies=[vocab], includeBuiltIn=False)
     romanBlob = ra.romanUrduSymSpell.save_pickle(to_bytes=True)
     arabicBlob = ra.arabicUrduSymSpell.save_pickle(to_bytes=True)
     assert isinstance(romanBlob, bytes) and isinstance(arabicBlob, bytes)
@@ -698,9 +702,13 @@ class RomanAlfaz:
     'Vocabulary' instances at runtime, resolving cross-dictionary collisions
     by summing word frequencies.
 
-    Using the Observer Pattern, it automatically listens for mutations (additions,
-    removals, modifications) within any registered Vocabulary and dynamically
-    recompiles its internal lookup indices to guarantee a live, accurate system state.
+    The built-in baseline is engine-private seed state: it is seeded once at
+    init (the bundled precompiled index on a hit, a compile of the bundled
+    list on fallback), never exposed through vocabularies, and never
+    recompiled. Using the Observer Pattern, the engine listens for mutations
+    within registered custom Vocabularies and applies each one as a
+    per-vocabulary contribution delta to the live index, guaranteeing a
+    live, accurate system state at O(vocabulary) cost.
 
     Attributes:
         romanUrduSymSpell (SymSpell): The underlying SymSpell engine instance used to
@@ -708,39 +716,47 @@ class RomanAlfaz:
             corrections.
         arabicUrduSymSpell (SymSpell): A second SymSpell engine keyed by the normalized
             arabic-script words of the aggregate vocabulary, backing wordSegmentation,
-            the arabic-script suggest pathway, and hasWord. Rebuilt from the aggregate
-            vocabulary on every internal index rebuild, so it stays in sync with all
-            attached vocabularies.
+            the arabic-script suggest pathway, and hasWord. Kept in sync with the
+            built-in seed state and all attached custom vocabularies.
         minRomanWordLength (int | None): The minimum length, in characters, of the
             encoded roman words in the aggregate dictionary. None when the dictionary
-            is empty. Recomputed from the aggregate vocabulary on every internal index
-            rebuild, so it stays in sync with all attached vocabularies.
+            is empty. Recomputed from the built-in seed range and all attached
+            custom vocabularies on every index change, so it stays in sync.
         maxRomanWordLength (int | None): The maximum length, in characters, of the
             encoded roman words in the aggregate dictionary. None when the dictionary
-            is empty. Recomputed from the aggregate vocabulary on every internal index
-            rebuild, so it stays in sync with all attached vocabularies.
+            is empty. Recomputed from the built-in seed range and all attached
+            custom vocabularies on every index change, so it stays in sync.
         vocabularies (tuple[Vocabulary, ...]): A read-only view holding references to
-            all currently attached and monitored Vocabulary instances active in the
-            system. Attach or detach vocabularies with addVocabulary and
-            removeVocabulary.
+            all currently attached custom Vocabulary instances. The built-in
+            baseline is engine-private seed state and never appears here. Attach
+            or detach vocabularies with addVocabulary and removeVocabulary.
     """
 
-    def __init__(self, vocabularies: list[Vocabulary] | None = None):
+    def __init__(
+        self,
+        vocabularies: list[Vocabulary] | None = None,
+        includeBuiltIn: bool = True,
+    ):
         """
         Initializes the RomanAlfaz coordinator with optional starter vocabularies.
 
         Sets up the underlying SymSpell fuzzy logic core, initializes the
-        structural reverse-mapping lookup, and hooks into any provided source
-        vocabularies to kick off the baseline index compilation. The default
-        wordlist path first tries the bundled precompiled index artifact; any
-        artifact problem degrades silently to a full rebuild, so the default
-        cold start is faster without changing behavior.
+        structural reverse-mapping lookup, seeds the built-in baseline when
+        requested, and hooks into any provided source vocabularies to kick
+        off the baseline index compilation. The built-in path first tries the
+        bundled precompiled index artifact; any artifact problem degrades
+        silently to compiling the bundled list, so the default cold start is
+        faster without changing behavior.
 
         Args:
             vocabularies (list[Vocabulary] | None): An optional collection of
-                Vocabulary instances to populate the search matrix immediately.
-                ``None`` falls back to the bundled default wordlist; an
-                empty list yields an engine with no vocabularies.
+                custom Vocabulary instances to populate the search matrix
+                immediately. ``None`` and ``[]`` both mean no custom
+                vocabularies; the built-in base composes additively with them.
+            includeBuiltIn (bool): Whether to seed the built-in baseline.
+                ``False`` makes the given list the engine's only source —
+                ``RomanAlfaz(includeBuiltIn=False)`` is the empty engine when
+                no custom vocabularies are given.
         """
         # Initialize the underlying SymSpell engine used for edit-distance algorithms.
         self.romanUrduSymSpell = SymSpell(distance_comparer=_newEditDistance())
@@ -764,14 +780,15 @@ class RomanAlfaz:
 
         # Holds the minimum and maximum length (in characters) of the encoded
         # roman words in the aggregate dictionary. None when the dictionary is
-        # empty (no vocabularies attached yet). Recomputed from the aggregate
-        # vocabulary on every index rebuild, so it stays in sync with all
-        # attached vocabularies.
+        # empty. Recomputed from the built-in seed range and every attached
+        # custom vocabulary's contribution on every index change, so it stays
+        # in sync.
         self.minRomanWordLength: int | None = None
         self.maxRomanWordLength: int | None = None
 
-        # Holds references to all monitored Vocabulary instances active in the
-        # system. Private mutable storage; the public vocabularies property
+        # Holds references to all attached custom Vocabulary instances. The
+        # built-in baseline is engine-private seed state and never appears
+        # here. Private mutable storage; the public vocabularies property
         # exposes it as a read-only tuple.
         self._vocabularies: list[Vocabulary] = []
 
@@ -782,43 +799,74 @@ class RomanAlfaz:
         self._contributions: dict[Vocabulary, _Contribution] = {}
         self._vocabCallbacks: dict[Vocabulary, Callable[[], None]] = {}
 
+        # The built-in baseline's raw word data, retained engine-internally
+        # for the full-rebuild oracle; None when no base is seeded. The base
+        # is never observed, mutated, exposed, or re-processed on mutations.
+        self._builtInCounter: Counter[str] | None = None
+
         # The frozen base's fixed roman word-length range, retained for the
         # aggregate statistics; None while no base is seeded.
         self._baseMinRomanWordLength: int | None = None
         self._baseMaxRomanWordLength: int | None = None
 
-        # Process and link incoming starter vocabularies if they are provided.
-        # An explicit empty list is distinct from None: it yields an engine
-        # with no vocabularies rather than falling back to the default wordlist.
-        if vocabularies is not None:
-            for vocab in vocabularies:
-                # addVocabulary handles tracking, callback attachments,
-                # and triggers the initial state compilation.
-                self.addVocabulary(vocab)
-        else:
-            # Fallback behavior when no specific vocabularies are passed:
-            # attempt to resolve and initialize using the default wordlist source.
-            try:
-                vocab = Vocabulary.load(_getDefaultWordsFilename())
-            except (OSError, ValueError) as e:
-                raise DictionaryNotFoundError(e) from e
-            else:
-                # Prefer the bundled precompiled index; any artifact problem
-                # degrades silently to the full rebuild via addVocabulary.
-                if not self._installDefaultArtifact(vocab):
-                    self.addVocabulary(vocab)
+        # Seed the engine-private built-in baseline when requested, then link
+        # the custom vocabularies: None and [] both mean no customs, and the
+        # base composes additively with them.
+        if includeBuiltIn:
+            self._seedBuiltIn()
+        for vocab in vocabularies or []:
+            # addVocabulary handles tracking, callback registration, and the
+            # initial contribution delta.
+            self.addVocabulary(vocab)
+
+    # **************************************************************************
+    def _seedBuiltIn(self) -> None:
+        """Seeds the engine-private built-in baseline.
+
+        Parses the bundled word list once and retains its raw word data
+        engine-internally for the full-rebuild oracle. The live index is
+        then installed from the bundled precompiled artifact on a hit; any
+        artifact problem degrades silently to compiling the parsed base
+        through the contribution-delta machinery. The base is never
+        attached, exposed, or re-processed on mutations.
+
+        Raises:
+            DictionaryNotFoundError: If the bundled word list cannot be
+                loaded.
+        """
+        # Eager parse: the oracle rebuild needs the raw word data, so the
+        # bundled list is always parsed when the base is included.
+        try:
+            vocab = Vocabulary.load(_getDefaultWordsFilename())
+        except (OSError, ValueError) as e:
+            raise DictionaryNotFoundError(e) from e
+        builtInCounter: Counter[str] = vocab.counter
+        self._builtInCounter = builtInCounter
+        # Prefer the bundled precompiled index; any artifact problem degrades
+        # silently to the fallback below.
+        if self._installDefaultArtifact():
+            return
+        # Fallback: compile the base once through the delta machinery.
+        contribution = _projectCounter(builtInCounter)
+        self._baseMinRomanWordLength = contribution.minLen
+        self._baseMaxRomanWordLength = contribution.maxLen
+        self._applyContributionDelta(None, contribution)
+        self._refreshLengthStats()
 
     # **************************************************************************
     @property
     def vocabularies(self) -> tuple[Vocabulary, ...]:
-        """The currently attached vocabularies, as a read-only tuple.
+        """The currently attached custom vocabularies, as a read-only tuple.
+
+        The built-in baseline is engine-private seed state: it is never
+        attached and never appears here.
 
         Returns:
-            tuple[Vocabulary, ...]: References to every Vocabulary instance
-            currently attached to and monitored by this engine, in attachment
-            order. Attach or detach vocabularies with :py:meth:`addVocabulary`
-            and :py:meth:`removeVocabulary`; the returned tuple cannot be
-            mutated.
+            tuple[Vocabulary, ...]: References to every custom Vocabulary
+            instance currently attached to and monitored by this engine, in
+            attachment order. Attach or detach vocabularies with
+            :py:meth:`addVocabulary` and :py:meth:`removeVocabulary`; the
+            returned tuple cannot be mutated.
 
         Example:
             >>> from romanalfaz import RomanAlfaz
@@ -839,9 +887,7 @@ class RomanAlfaz:
 
         This method attaches a change listener to the target vocabulary. Any
         future mutations to that vocabulary automatically apply a contribution
-        delta to the live index. Tracking, callback registration, and the
-        initial contribution delta are factored into the private
-        ``_attachVocabulary``.
+        delta to the live index.
 
         Args:
             vocab (Vocabulary): The vocabulary instance to start monitoring.
@@ -852,28 +898,11 @@ class RomanAlfaz:
             O(vocabulary) — never O(the whole index). A loop of single
             ``add`` calls therefore costs O(loop), not O(N × union): the
             built-in base is paid once, at init, and is never re-processed.
-        """
-        # Guard clause: re-adding an already attached vocabulary is a no-op —
-        # no new data, so no delta (pre-split semantics preserved).
-        if vocab in self._vocabularies:
-            return
-        self._attachVocabulary(vocab)
-
-    # **************************************************************************
-    def _attachVocabulary(self, vocab: Vocabulary) -> None:
-        """Tracks ``vocab``, registers its delta callback, and applies its contribution.
-
-        Validate-then-attach: the (fallible) contribution projection runs
-        before any state change, so an invalid vocabulary raises while the
-        engine is untouched. The bundled-artifact install path uses this to
-        attach the default vocabulary before committing precompiled state.
-
-        Args:
-            vocab (Vocabulary): The vocabulary instance to start monitoring.
 
         Raises:
             AssertionError: If a stored word contains characters outside the
-                Arabic->Roman encoding map. Nothing is attached when it raises.
+                Arabic->Roman encoding map. Nothing is attached when it
+                raises: the fallible projection runs before any state change.
         """
         # Guard clause: Prevent duplicate registrations which would cause
         # identical data to be counted twice during aggregation.
@@ -893,22 +922,20 @@ class RomanAlfaz:
         self._refreshLengthStats()
 
     # **************************************************************************
-    def _installDefaultArtifact(self, vocab: Vocabulary) -> bool:
-        """Installs the bundled precompiled index for ``vocab``, if usable.
+    def _installDefaultArtifact(self) -> bool:
+        """Installs the bundled precompiled index as frozen seed state.
 
-        Loads the RAIF artifact for the default vocabulary and, on a hit,
-        commits both symspellpy dictionaries, the reverse mapping, and the
-        roman length statistics atomically, then attaches ``vocab`` without
-        a rebuild. Any artifact problem (missing file, stale source hash,
-        corrupt payload) returns ``False`` so the caller can fall back to
-        the full rebuild; this method never raises for artifact failures.
-
-        Args:
-            vocab (Vocabulary): The default vocabulary to attach on success.
+        Loads the RAIF artifact and, on a hit, commits both symspellpy
+        dictionaries, the reverse mapping, and the roman length statistics
+        atomically. Only called at seed time, before any custom vocabulary
+        exists, so the payload's statistics are the engine's statistics.
+        Any artifact problem (missing file, stale source hash, corrupt
+        payload) returns ``False`` so the caller can fall back to compiling
+        the parsed base; this method never raises for artifact failures.
 
         Returns:
             bool: ``True`` when the artifact state was installed; ``False``
-            when the caller must rebuild from scratch.
+            when the caller must compile the base from scratch.
         """
         state = loadDefaultIndex(Path(_getDefaultWordsFilename()))
         if state is None:
@@ -921,13 +948,14 @@ class RomanAlfaz:
             if not freshArabic.load_pickle(state.arabicBlob, from_bytes=True):
                 return False
         except Exception:
-            # Any artifact failure degrades to the rebuild path: the default
+            # Any artifact failure degrades to the fallback path: the default
             # cold start must never break because of the artifact.
             return False
-        self._attachVocabulary(vocab)
         self.romanUrduSymSpell = freshRoman
         self.arabicUrduSymSpell = freshArabic
         self._reverseMapping = state.reverseMapping
+        self._baseMinRomanWordLength = state.minRomanWordLength
+        self._baseMaxRomanWordLength = state.maxRomanWordLength
         self.minRomanWordLength = state.minRomanWordLength
         self.maxRomanWordLength = state.maxRomanWordLength
         return True
@@ -1111,27 +1139,33 @@ class RomanAlfaz:
     # **************************************************************************
     def _recompileLookup(self) -> None:
         """
-        Recompiles the unified lookup indices from all attached Vocabularies.
+        Recompiles the unified lookup indices from the built-in base and all
+        attached custom vocabularies.
 
-        This method acts as a central data processor. It flattens all attached
-        source vocabularies, resolves multi-source word collisions by summing
-        their frequencies, and fully rebuilds the SymSpell fuzzy-search index, the
-        arabic-script segmentation index, and the Arabic reverse mapping. It also
-        recomputes the min/max encoded-roman word length statistics from the
-        aggregate vocabulary. The rebuild is atomic: the new engines are
-        populated into fresh structures and swapped in only when the build
-        succeeds, so a failed build leaves the previously compiled state,
-        including the length statistics, intact.
+        This method is the full-rebuild oracle: it flattens the frozen
+        built-in base and every attached custom vocabulary, resolves
+        multi-source word collisions by summing their frequencies, and fully
+        rebuilds the SymSpell fuzzy-search index, the arabic-script
+        segmentation index, and the Arabic reverse mapping. It also recomputes
+        the min/max encoded-roman word length statistics from the aggregate.
+        The rebuild is atomic: the new engines are populated into fresh
+        structures and swapped in only when the build succeeds, so a failed
+        build leaves the previously compiled state, including the length
+        statistics, intact.
+
+        Runtime mutations never route through this method: attached
+        vocabularies apply per-vocabulary contribution deltas instead. This
+        method remains the equivalence reference the delta machinery is
+        verified against.
 
         Raises:
             AssertionError: If a stored word contains characters outside the
                 Arabic->Roman encoding map. The assertion message names the
-                offending word, and the error propagates from the Vocabulary
-                mutation that triggered this recompile.
+                offending word.
 
         Complexity:
-            O(N) where N is the total number of unique words across all tracked
-            Vocabulary instances.
+            O(N) where N is the total number of unique words across the
+            built-in base and all attached custom Vocabulary instances.
         """
         # STAGE 1: Build Fresh Search Engines -----------------------------------
         # Populate brand-new engine structures rather than wiping the live ones,
@@ -1144,9 +1178,12 @@ class RomanAlfaz:
         freshMaxRomanWordLength: int | None = None
 
         # STAGE 2: Flatten & Sum Arabic script Word Frequencies ----------------
-        # Multiple dictionaries might contain the exact same Arabic word.
+        # The frozen base composes with every attached custom vocabulary, and
+        # multiple dictionaries might contain the exact same Arabic word.
         # Using Counter.update() merges them, automatically summing up their counts.
         aggregateCounter: Counter[str] = Counter()
+        if self._builtInCounter is not None:
+            aggregateCounter.update(self._builtInCounter)
         for vocab in self._vocabularies:
             aggregateCounter.update(vocab.counter)
 
