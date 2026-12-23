@@ -97,6 +97,15 @@ def _firstBundledWord() -> str:
     return firstLine.rsplit("$", 1)[0]
 
 
+def _deltaStructures(ra):
+    """Structural snapshot of the five committed structures; empty delete lists dropped."""
+    def spell(ss):
+        return dict(ss.words), {k: sorted(v) for k, v in ss.deletes.items() if v}
+    return (spell(ra.romanUrduSymSpell), spell(ra.arabicUrduSymSpell),
+            {k: set(v) for k, v in ra._reverseMapping.items()},
+            ra.minRomanWordLength, ra.maxRomanWordLength)
+
+
 # ******************************************************************************
 class TestVocabulary:
     @pytest.fixture
@@ -450,12 +459,13 @@ class TestRomanAlfaz:
         assert len(ra.romanUrduSymSpell.words) == 0
         assert ra.hasWord("کتاب") is False
 
-    def testDefaultConstructionCompilesAtMostOnce(self):
-        """The default wordlist path never compiles the index redundantly.
+    def testDefaultConstructionNeverRecompiles(self):
+        """The default wordlist path never routes through a full rebuild.
 
         The bundled-artifact path installs precompiled state with zero
         rebuilds; the fallback path (artifact loader stubbed to None)
-        compiles exactly once via addVocabulary.
+        installs the base through the contribution-delta machinery — both
+        branches commit state without any ``_recompileLookup`` call.
         """
         calls = []
         original = RomanAlfaz._recompileLookup
@@ -470,7 +480,7 @@ class TestRomanAlfaz:
 
             with patch("romanalfaz.engine.loadDefaultIndex", lambda symPath: None):
                 RomanAlfaz()
-            assert calls == [1]
+            assert calls == []
 
     def testFastDistanceComparerPinned(self):
         """RomanAlfaz keeps the fast editdistpy-backed Damerau-Osa comparer.
@@ -534,13 +544,14 @@ class TestRomanAlfaz:
         assert ra.getBestMatch("kitab") is not None
 
     def testRemoveVocabularyDetachesDuplicateCallbackEntries(self):
-        """Detaching removes every occurrence of the recompile callback."""
+        """Detaching removes every occurrence of the registered delta callback."""
         v = Vocabulary({"کتاب": 5})
         ra = RomanAlfaz([v])
         # Simulate a manual double attach through the public seam
-        v.onChangeCallbacks.append(ra._recompileLookup)
+        callback = ra._vocabCallbacks[v]
+        v.onChangeCallbacks.append(callback)
         ra.removeVocabulary(v)
-        assert ra._recompileLookup not in v.onChangeCallbacks
+        assert callback not in v.onChangeCallbacks
 
     def testRemoveVocabularyPurgesAndRecalculates(self):
         """Verify that removing a vocabulary drops its frequency weights immediately."""
@@ -1161,6 +1172,70 @@ class TestContributionProjection:
     def testProjectionIsDeterministic(self):
         counter = Counter({"کتاب": 10, "ضرورت": 2})
         assert _projectCounter(counter) == _projectCounter(counter)
+
+
+# ******************************************************************************
+class TestDeltaMutations:
+    def testMutationDeltaMatchesFullRebuild(self):
+        """A mutation's delta state equals a fresh full rebuild of the same counters."""
+        v = Vocabulary({"کتاب": 10})
+        ra = RomanAlfaz([v])
+        v.add("دنیا", 3)                       # delta path applies automatically
+        before = _deltaStructures(ra)
+        ra._recompileLookup()                  # oracle: full rebuild from current counters
+        assert _deltaStructures(ra) == before
+
+    def testZeroAggregateDeletionRemovesWord(self):
+        """Removing the last contributor deletes the word instead of leaving zero frequency."""
+        v = Vocabulary({"کلام": 5})
+        ra = RomanAlfaz([v])
+        assert ra.hasWord("کلام")
+        v.remove("کلام")
+        assert not ra.hasWord("کلام")
+        assert "KLAM" not in ra.romanUrduSymSpell.words
+        # the verified cosmetic divergence exists internally, queries unaffected
+        assert any(not lst for lst in ra.romanUrduSymSpell.deletes.values())
+
+    def testDecrementsPreserveSharedKeyAggregates(self):
+        """A shared roman key survives a decrement while another contributor remains."""
+        v1 = Vocabulary({"کتاب": 10})
+        v2 = Vocabulary({"کتاب": 5})
+        ra = RomanAlfaz([v1, v2])
+        assert ra.romanUrduSymSpell.words["KTAB"] == 15
+        v2.remove("کتاب")
+        assert ra.romanUrduSymSpell.words["KTAB"] == 10   # v1 still contributes; key survives
+        v1.remove("کتاب")
+        assert "KTAB" not in ra.romanUrduSymSpell.words   # last contributor gone; key deleted
+
+    def testSetCompletedIsNoOpForIndex(self):
+        """A completion toggle fires a notification but changes no index structure."""
+        v = Vocabulary({"کتاب": 10})
+        ra = RomanAlfaz([v])
+        before = _deltaStructures(ra)
+        v.setCompleted("کتاب", True)                      # real toggle; fires notification
+        assert _deltaStructures(ra) == before             # empty delta
+
+    def testUnmappedCharMutationLeavesStateIntact(self):
+        """An unmapped word raises from the mutation with the prior engine state intact."""
+        v = Vocabulary({"کتاب": 10})
+        ra = RomanAlfaz([v])
+        with pytest.raises(AssertionError, match="abc"):
+            v.add("abc", 1)                               # pre-pass raises; nothing applied
+        assert ra.romanUrduSymSpell.words["KTAB"] == 10
+        assert ra.hasWord("کتاب")
+        # poisoned counter re-raises (today's semantics)
+        with pytest.raises(AssertionError):
+            v.add("دوسرا", 1)
+
+    def testAddVocabularyInvalidLeavesVocabUnattached(self):
+        """An invalid vocabulary raises before attachment: no tracking, no callback, no churn."""
+        ra = RomanAlfaz([Vocabulary({"کتاب": 10})])
+        bad = Vocabulary({"abc": 1})
+        with pytest.raises(AssertionError, match="abc"):
+            ra.addVocabulary(bad)
+        assert bad not in ra.vocabularies
+        assert bad.onChangeCallbacks == []
+        assert ra.romanUrduSymSpell.words["KTAB"] == 10
 
 
 # ******************************************************************************

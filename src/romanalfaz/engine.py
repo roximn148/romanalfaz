@@ -12,6 +12,7 @@ for the romanalfaz package.
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable
 from enum import Enum
+from functools import partial
 from itertools import chain
 from pathlib import Path
 from typing import NamedTuple
@@ -774,6 +775,18 @@ class RomanAlfaz:
         # exposes it as a read-only tuple.
         self._vocabularies: list[Vocabulary] = []
 
+        # Per-vocabulary contribution snapshots and the observer callback
+        # registered for each: a mutation re-projects the notifying vocabulary
+        # and applies the difference against its snapshot to the live
+        # structures in place, instead of rebuilding the whole index.
+        self._contributions: dict[Vocabulary, _Contribution] = {}
+        self._vocabCallbacks: dict[Vocabulary, Callable[[], None]] = {}
+
+        # The frozen base's fixed roman word-length range, retained for the
+        # aggregate statistics; None while no base is seeded.
+        self._baseMinRomanWordLength: int | None = None
+        self._baseMaxRomanWordLength: int | None = None
+
         # Process and link incoming starter vocabularies if they are provided.
         # An explicit empty list is distinct from None: it yields an engine
         # with no vocabularies rather than falling back to the default wordlist.
@@ -824,50 +837,60 @@ class RomanAlfaz:
         Registers a new Vocabulary instance to be tracked by RomanAlfaz.
         Re-adding an already-attached vocabulary is a no-op.
 
-        This method attaches the RomanAlfaz compilation manager as a listener
-        to the target vocabulary. Any future mutations to that vocabulary
-        will automatically trigger a lookup engine rebuild. Tracking and
-        callback registration are factored into the private ``_attachVocabulary``
-        (attach without rebuilding); this method adds the initial rebuild on top.
+        This method attaches a change listener to the target vocabulary. Any
+        future mutations to that vocabulary automatically apply a contribution
+        delta to the live index. Tracking, callback registration, and the
+        initial contribution delta are factored into the private
+        ``_attachVocabulary``.
 
         Args:
             vocab (Vocabulary): The vocabulary instance to start monitoring.
 
         Note:
-            Every mutation on an attached Vocabulary triggers a full
-            index rebuild, so adding words one by one to an attached
-            Vocabulary costs a rebuild per word (O(N^2) for N words).
-            Populate the Vocabulary before attaching it: a standalone
-            Vocabulary built in bulk costs a single rebuild. The engine
-            handles infrequent single additions without issue.
+            Every mutation on an attached Vocabulary re-projects that
+            vocabulary and applies the difference to the index, costing
+            O(vocabulary) — never O(the whole index). A loop of single
+            ``add`` calls therefore costs O(loop), not O(N × union): the
+            built-in base is paid once, at init, and is never re-processed.
         """
         # Guard clause: re-adding an already attached vocabulary is a no-op —
-        # no new data, so no rebuild (pre-split semantics preserved).
+        # no new data, so no delta (pre-split semantics preserved).
         if vocab in self._vocabularies:
             return
         self._attachVocabulary(vocab)
-        # Instantly rebuild the engines to reflect the newly injected dataset.
-        self._recompileLookup()
 
     # **************************************************************************
     def _attachVocabulary(self, vocab: Vocabulary) -> None:
-        """Tracks ``vocab`` and subscribes its change callbacks, without rebuilding.
+        """Tracks ``vocab``, registers its delta callback, and applies its contribution.
 
-        Factored out of :py:meth:`addVocabulary` so the bundled-artifact
-        install path can attach the default vocabulary before committing
-        precompiled state: that cold start must not pay for a rebuild whose
-        result it is about to replace.
+        Validate-then-attach: the (fallible) contribution projection runs
+        before any state change, so an invalid vocabulary raises while the
+        engine is untouched. The bundled-artifact install path uses this to
+        attach the default vocabulary before committing precompiled state.
 
         Args:
             vocab (Vocabulary): The vocabulary instance to start monitoring.
+
+        Raises:
+            AssertionError: If a stored word contains characters outside the
+                Arabic->Roman encoding map. Nothing is attached when it raises.
         """
         # Guard clause: Prevent duplicate registrations which would cause
         # identical data to be counted twice during aggregation.
-        if vocab not in self._vocabularies:
-            self._vocabularies.append(vocab)
-            # Register the internal recompile method as a change listener callback.
-            # When the vocabulary changes, it calls this function automatically.
-            vocab.onChangeCallbacks.append(self._recompileLookup)
+        if vocab in self._vocabularies:
+            return
+        # Fallible projection first: an unmapped word raises before any
+        # state changes, so a failed attach leaves the engine untouched.
+        contribution = _projectCounter(vocab.counter)
+        self._vocabularies.append(vocab)
+        # Register the per-vocabulary delta callback. When the vocabulary
+        # changes, it re-projects and applies the difference in place.
+        callback = partial(self._handleVocabChanged, vocab)
+        vocab.onChangeCallbacks.append(callback)
+        self._vocabCallbacks[vocab] = callback
+        self._contributions[vocab] = contribution
+        self._applyContributionDelta(None, contribution)
+        self._refreshLengthStats()
 
     # **************************************************************************
     def _installDefaultArtifact(self, vocab: Vocabulary) -> bool:
@@ -914,8 +937,9 @@ class RomanAlfaz:
         """
         Unregisters a monitored Vocabulary instance from RomanAlfaz.
 
-        This method detaches the callback listener, stops tracking the object,
-        and strips its entries out of the active runtime search engine.
+        This method detaches the delta callback, stops tracking the object,
+        and applies the negation of its contribution, stripping its words
+        out of the live index.
 
         Args:
             vocab (Vocabulary): The vocabulary instance to stop monitoring.
@@ -924,15 +948,165 @@ class RomanAlfaz:
         # attempting to remove it to avoid unexpected value errors.
         if vocab in self._vocabularies:
             self._vocabularies.remove(vocab)
-            # Detach the callback function to prevent ghost notifications
+            # Detach the callback to prevent ghost notifications
             # and allow proper garbage collection of the vocabulary object.
             # Remove every occurrence, since duplicate manual entries would
-            # each fire a rebuild per mutation.
-            while self._recompileLookup in vocab.onChangeCallbacks:
-                vocab.onChangeCallbacks.remove(self._recompileLookup)
-            # Recompile immediately to completely purge the unlinked
-            # vocabulary's words from the system.
-            self._recompileLookup()
+            # each fire a delta per mutation.
+            callback = self._vocabCallbacks.pop(vocab)
+            while callback in vocab.onChangeCallbacks:
+                vocab.onChangeCallbacks.remove(callback)
+            # Apply the negation of the snapshot immediately to purge the
+            # detached vocabulary's words from the live structures.
+            self._applyContributionDelta(self._contributions.pop(vocab), None)
+            self._refreshLengthStats()
+
+    # **************************************************************************
+    def _handleVocabChanged(self, vocab: Vocabulary) -> None:
+        """Observer callback for one attached vocabulary's mutations.
+
+        Recomputes the notifying vocabulary's contribution projection first
+        (the fallible pre-pass — an unmapped word raises before any live
+        structure is touched), then applies the difference against the
+        stored snapshot in place.
+
+        Args:
+            vocab (Vocabulary): The vocabulary whose mutation fired this
+                callback.
+
+        Raises:
+            AssertionError: If the vocabulary now contains a word with
+                characters outside the Arabic->Roman encoding map. The
+                prior index state is intact when it raises.
+        """
+        # Fallible pre-pass: the projection runs before any apply, so a
+        # failed validation leaves the prior state fully intact.
+        newContribution = _projectCounter(vocab.counter)
+        # The engine's callback exists only for attached vocabularies, so
+        # the snapshot is always present here (a KeyError would be a bug —
+        # let it surface).
+        self._applyContributionDelta(self._contributions[vocab], newContribution)
+        self._contributions[vocab] = newContribution
+        self._refreshLengthStats()
+
+    # **************************************************************************
+    def _applyContributionDelta(
+        self, old: _Contribution | None, new: _Contribution | None
+    ) -> None:
+        """Applies the difference between two contribution snapshots in place.
+
+        Mutates the live structures directly: new keys and increases go
+        through ``create_dictionary_entry`` (which accumulates on existing
+        keys and generates delete variants for new words); decreases walk
+        the live ``words`` reference and delete a key only when the
+        aggregate reaches zero. ``None`` on either side means the empty
+        projection, so attach, detach, and mutation share one code path.
+        Delete entries are frequency-independent, so frequency changes
+        never regenerate delete variants.
+
+        Args:
+            old (_Contribution | None): The previously applied snapshot.
+            new (_Contribution | None): The snapshot to apply.
+        """
+        oldRoman = old.romanFreq if old is not None else {}
+        newRoman = new.romanFreq if new is not None else {}
+        oldRm2ar = old.rm2ar if old is not None else {}
+        newRm2ar = new.rm2ar if new is not None else {}
+
+        # Order-preserving key unions: the delta path applies words in
+        # counter-insertion (file) order, exactly the order the full rebuild
+        # and the artifact builder use, so delete-variant lists stay in the
+        # same order as a fresh build.
+        for encRomanWord in dict.fromkeys(chain(oldRoman, newRoman)):
+            delta = newRoman.get(encRomanWord, 0) - oldRoman.get(encRomanWord, 0)
+            if delta == 0:
+                continue
+            if delta > 0:
+                # New key: frequency, _max_length update, and delete variants;
+                # existing key: frequency accumulates.
+                self.romanUrduSymSpell.create_dictionary_entry(encRomanWord, delta)
+                # defaultdict auto-create is correct here: the key must exist.
+                reverseSet = self._reverseMapping[encRomanWord]
+            else:
+                # Live reference: the key is present while the old snapshot
+                # contributed, so the aggregate cannot drop below zero by
+                # construction.
+                words = self.romanUrduSymSpell.words
+                aggregate = words[encRomanWord] + delta
+                if aggregate > 0:
+                    words[encRomanWord] = aggregate
+                else:
+                    # Zero aggregate: delete the key (possible only with no
+                    # base and no other contributor). The assert guards the
+                    # invariant — this cannot return False by construction.
+                    assert self.romanUrduSymSpell.delete_dictionary_entry(
+                        encRomanWord
+                    )
+                # Never auto-create here: a missing key has no reverse set.
+                reverseSet = self._reverseMapping.get(encRomanWord)
+            if reverseSet is not None:
+                oldVariants = oldRm2ar.get(encRomanWord, {})
+                newVariants = newRm2ar.get(encRomanWord, {})
+                for arWord in dict.fromkeys(chain(oldVariants, newVariants)):
+                    variantDelta = (
+                        newVariants.get(arWord, 0) - oldVariants.get(arWord, 0)
+                    )
+                    if variantDelta == 0:
+                        continue
+                    existing = next(
+                        (t for t in reverseSet if t[0] == arWord), None
+                    )
+                    if existing is not None:
+                        reverseSet.discard(existing)
+                        newAggregate = existing[1] + variantDelta
+                        if newAggregate > 0:
+                            reverseSet.add((arWord, newAggregate))
+                    elif variantDelta > 0:
+                        reverseSet.add((arWord, variantDelta))
+                if not reverseSet and encRomanWord in self._reverseMapping:
+                    # Explicit deletion: a defaultdict access would
+                    # recreate the empty set.
+                    del self._reverseMapping[encRomanWord]
+
+        oldArabic = old.arabicFreq if old is not None else {}
+        newArabic = new.arabicFreq if new is not None else {}
+        for arabicWord in dict.fromkeys(chain(oldArabic, newArabic)):
+            delta = newArabic.get(arabicWord, 0) - oldArabic.get(arabicWord, 0)
+            if delta == 0:
+                continue
+            if delta > 0:
+                self.arabicUrduSymSpell.create_dictionary_entry(arabicWord, delta)
+            else:
+                words = self.arabicUrduSymSpell.words
+                aggregate = words[arabicWord] + delta
+                if aggregate > 0:
+                    words[arabicWord] = aggregate
+                else:
+                    assert self.arabicUrduSymSpell.delete_dictionary_entry(arabicWord)
+
+    # **************************************************************************
+    def _refreshLengthStats(self) -> None:
+        """Recomputes the roman word-length statistics from all sources.
+
+        The range is the min of the lower bounds and the max of the upper
+        bounds across the frozen base's fixed range (when seeded) and every
+        attached vocabulary's contribution snapshot — O(#custom vocabularies),
+        exact, with no incremental bookkeeping to get wrong. Both statistics
+        are None when no range exists.
+        """
+        ranges: list[tuple[int, int]] = []
+        baseMin = self._baseMinRomanWordLength
+        baseMax = self._baseMaxRomanWordLength
+        if baseMin is not None and baseMax is not None:
+            ranges.append((baseMin, baseMax))
+        for contribution in self._contributions.values():
+            if contribution.minLen is not None and contribution.maxLen is not None:
+                ranges.append((contribution.minLen, contribution.maxLen))
+        if not ranges:
+            self.minRomanWordLength = None
+            self.maxRomanWordLength = None
+            return
+        self.minRomanWordLength = min(lo for lo, _ in ranges)
+        self.maxRomanWordLength = max(hi for _, hi in ranges)
 
     # **************************************************************************
     def _recompileLookup(self) -> None:
