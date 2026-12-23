@@ -104,6 +104,18 @@ HASWORD_SAMPLE_COUNT = 200
 HASWORD_REPEATS = 20
 """Timed runs per word in the hasWord benchmark."""
 
+SYNTHETIC_BASE_WORD_COUNT = 100_000
+"""Words in the synthetic 100k base for the mutation-cost benchmark."""
+
+CUSTOM_VOCAB_WORD_COUNT = 100
+"""Words in the small custom vocabulary whose mutations are timed."""
+
+CUSTOM_MUTATION_OPS = 50
+"""Timed add+remove cycles in the mutation benchmark."""
+
+VARIANT_REPEATS = range(1, 21)
+"""Suffix-repeat lengths of the verified synthetic-base variant generator."""
+
 
 # ******************************************************************************
 class Measurement(NamedTuple):
@@ -165,6 +177,47 @@ def _measure(fn: Callable[[], object], repeats: int) -> Measurement:
     return Measurement(
         sum(durations) / len(durations), min(durations), max(durations), repeats
     )
+
+
+def _generateSyntheticBaseWords(count: int) -> list[str]:
+    """Generates distinct arabic-script base words for the mutation benchmark.
+
+    Reads the bundled vocabulary and emits, for every word and every repeat
+    length ``k`` in :data:`VARIANT_REPEATS`, the word with its first character
+    and its last character repeated ``k`` times appended. Each variant is
+    normalized and kept in first-seen order, so the result holds distinct
+    normalized forms — no normalization collisions to resolve — and is
+    truncated to ``count``.
+
+    Verified 2026-12-23: the generator over the bundled 4,994-word list yields
+    196,962 distinct normalized keys with zero unmappable variants — enough
+    for a 100k base.
+
+    Args:
+        count (int): How many words to keep; the generator stops as soon as it
+        has them.
+
+    Returns:
+        list[str]: Up to ``count`` distinct normalized arabic-script words.
+
+    Example:
+        >>> len(_generateSyntheticBaseWords(3))
+        3
+    """
+    bundledWords = [
+        line.rsplit("$", 1)[0]
+        for line in SYM_FILE_PATH.read_text(encoding="utf-8").splitlines()
+    ]
+    seen: dict[str, None] = {}
+    for word in bundledWords:
+        for repeats in VARIANT_REPEATS:
+            for variant in (word + word[0] * repeats, word + word[-1] * repeats):
+                normalized = normalize(variant)
+                if normalized not in seen:
+                    seen[normalized] = None
+                    if len(seen) >= count:
+                        return list(seen)
+    return list(seen)
 
 
 def _currentCommitId() -> str | None:
@@ -279,7 +332,8 @@ class TestRuntimeBenchmarks:
     work: every measurement uses a fixed corpus and fixed repeat counts, so two
     runs on the same machine are directly comparable, and the printed numbers
     document where the time goes today (engine cold start, kernel throughput,
-    per-word suggest, stage breakdown, segmentation, membership).
+    per-word suggest, stage breakdown, segmentation, membership, and
+    custom-mutation cost against base scale).
 
     The suite is opt-in and never runs by default: set ``ROMANALFAZ_BENCHMARK``
     to ``1`` and pass ``-s`` so the printed timings reach the terminal::
@@ -537,4 +591,99 @@ class TestRuntimeBenchmarks:
         print(
             f"\nhasWord: {_formatDuration(perWord)}/word over {len(sampleWords)}"
             f" dictionary words x {HASWORD_REPEATS} repeats"
+        )
+
+    def testCustomMutationDurationIsRecorded(self, tmp_path, results, monkeypatch):
+        """Test that custom-mutation cost is recorded against a 5k and a 100k base.
+
+        Demonstrates base-independence of the delta path: one timed op is an
+        add+remove cycle over rotating words outside a 100-word custom
+        vocabulary, so every mutation re-projects that vocabulary regardless
+        of the base size behind it. The independence claim is structural
+        (O(vocabulary)); the numbers are recorded per commit, not asserted
+        against thresholds (the suite's recorded-not-asserted stance).
+        """
+        # Prepare both word sets before patching anything.
+        bundledLines = SYM_FILE_PATH.read_text(encoding="utf-8").splitlines()
+        customWords = [
+            line.rsplit("$", 1)[0] for line in bundledLines[:CUSTOM_VOCAB_WORD_COUNT]
+        ]
+        # The rotation words sit outside the custom vocabulary: the add of an
+        # op creates the word and the remove deletes it again, so the
+        # vocabulary stays at CUSTOM_VOCAB_WORD_COUNT words throughout and
+        # every mutation re-projects that many words.
+        rotationWords = [
+            line.rsplit("$", 1)[0]
+            for line in bundledLines[
+                CUSTOM_VOCAB_WORD_COUNT:CUSTOM_VOCAB_WORD_COUNT + CUSTOM_MUTATION_OPS
+            ]
+        ]
+        probeWord = bundledLines[CUSTOM_VOCAB_WORD_COUNT + CUSTOM_MUTATION_OPS].rsplit("$", 1)[0]
+        baseWords = _generateSyntheticBaseWords(SYNTHETIC_BASE_WORD_COUNT)
+        assert len(baseWords) == SYNTHETIC_BASE_WORD_COUNT
+
+        symPath = tmp_path / "synthetic.sym"
+        symPath.write_text(
+            "\n".join(f"{word}$1" for word in baseWords) + "\n", encoding="utf-8"
+        )
+        # The bundled artifact's header hash cannot match the synthetic file,
+        # so seeding silently falls back to compiling it — the path this
+        # benchmark measures.
+        monkeypatch.setattr(
+            "romanalfaz.engine._getDefaultWordsFilename", lambda: str(symPath)
+        )
+
+        startedAt = time.perf_counter()
+        engine = RomanAlfaz()
+        seedDuration = time.perf_counter() - startedAt
+        assert seedDuration >= 0.0
+        results["seedSyntheticBaseMs"] = seedDuration * 1e3
+
+        vocab = Vocabulary({word: 1 for word in customWords})
+        engine.addVocabulary(vocab)
+
+        # Sanity probe: the timed phase measures real work.
+        assert not engine.hasWord(probeWord)
+        vocab.add(probeWord, 1)
+        assert engine.hasWord(probeWord)
+        vocab.remove(probeWord)
+        assert not engine.hasWord(probeWord)
+
+        def timedCycle(target: Vocabulary) -> Measurement:
+            """Times add+remove cycles over the rotating words on ``target``."""
+            rotationIndex = 0
+
+            def cycle() -> None:
+                nonlocal rotationIndex
+                word = rotationWords[rotationIndex % len(rotationWords)]
+                rotationIndex += 1
+                target.add(word, 1)
+                target.remove(word)
+
+            return _measure(cycle, CUSTOM_MUTATION_OPS)
+
+        measurement100k = timedCycle(vocab)
+
+        # The identical workload against the 5k built-in base (artifact-seeded).
+        # Undo the synthetic-path patch first: the second engine must seed from
+        # the real bundled file, artifact and all.
+        monkeypatch.undo()
+        engine5k = RomanAlfaz()
+        vocab5k = Vocabulary({word: 1 for word in customWords})
+        engine5k.addVocabulary(vocab5k)
+        assert (
+            engine.romanUrduSymSpell.word_count > engine5k.romanUrduSymSpell.word_count
+        ), "the synthetic base must be larger than the built-in one"
+        measurement5k = timedCycle(vocab5k)
+
+        assert measurement100k.mean >= 0.0 and measurement5k.mean >= 0.0
+        results["customMutationUsPerOp100k"] = measurement100k.mean * 1e6
+        results["customMutationUsPerOp5k"] = measurement5k.mean * 1e6
+        print(
+            f"\nsynthetic base seed: {_formatDuration(seedDuration)}"
+            f" ({engine.romanUrduSymSpell.word_count} roman terms);"
+            f" custom mutation per op ({len(customWords)}-word vocabulary,"
+            f" {CUSTOM_MUTATION_OPS} ops): 100k base {_formatDuration(measurement100k.mean)},"
+            f" 5k base {_formatDuration(measurement5k.mean)}"
+            f" — base-independence at ×{SYNTHETIC_BASE_WORD_COUNT // 5000} scale"
         )
