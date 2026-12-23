@@ -8,7 +8,7 @@ import json
 import os
 import subprocess
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 from unittest.mock import mock_open, patch
 
@@ -22,6 +22,7 @@ from romanalfaz.engine import (
     Vocabulary,
     _buildDefaultIndexArtifact,
     _getDefaultWordsFilename,
+    _projectCounter,
     loadDefaultIndex,
 )
 
@@ -1130,6 +1131,36 @@ class TestRomanAlfaz:
         assert _suggestTier1UnderSeed(seed) == _suggestTier1UnderSeed(
             seed, forceFallback=True
         )
+
+
+# ******************************************************************************
+class TestContributionProjection:
+    def testProjectionMatchesPipelineValues(self):
+        c = _projectCounter(Counter({"کتاب": 10, "ضرورت": 2}))
+        assert c.romanFreq["KTAB"] == 10
+        assert c.romanFreq["ZRORT"] == 2
+        assert c.rm2ar["KTAB"]["کتاب"] == 10
+        assert (c.minLen, c.maxLen) == (4, 5)
+        assert sum(c.arabicFreq.values()) == 12
+
+    def testProjectionSumsNormalizeCollisions(self):
+        c = _projectCounter(Counter({"کتاب": 10, "كتاب": 5}))  # positional variants fold
+        assert list(c.arabicFreq.values()) == [15]
+        assert c.romanFreq["KTAB"] == 15
+        assert c.rm2ar["KTAB"] == {"کتاب": 10, "كتاب": 5}  # raw forms stay distinct
+
+    def testProjectionEmptyCounter(self):
+        c = _projectCounter(Counter())
+        assert not c.romanFreq and not c.arabicFreq
+        assert c.minLen is None and c.maxLen is None
+
+    def testProjectionAssertionNamesUnmappedWord(self):
+        with pytest.raises(AssertionError, match="abc"):
+            _projectCounter(Counter({"abc": 1}))
+
+    def testProjectionIsDeterministic(self):
+        counter = Counter({"کتاب": 10, "ضرورت": 2})
+        assert _projectCounter(counter) == _projectCounter(counter)
 
 
 # ******************************************************************************

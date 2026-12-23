@@ -59,6 +59,95 @@ def _getDefaultWordsFilename() -> str:
 
 
 # ******************************************************************************
+class _Contribution(NamedTuple):
+    """One vocabulary's projection through the index-build pipeline.
+
+    The per-vocabulary snapshot the delta machinery diffs against: it holds
+    the same normalized arabic frequencies, roman frequencies, homonym map,
+    and roman word-length statistics the aggregate rebuild computes, scoped
+    to a single vocabulary's counter.
+    """
+
+    arabicFreq: Counter[str]
+    """(Counter[str]): Normalized arabic word to summed frequency."""
+    romanFreq: Counter[str]
+    """(Counter[str]): Encoded roman word to summed frequency."""
+    rm2ar: defaultdict[str, dict[str, int]]
+    """(defaultdict[str, dict[str, int]]): Encoded roman word to
+    {arabic variant: frequency}."""
+    minLen: int | None
+    """(int | None): Shortest encoded roman word length; None when empty."""
+    maxLen: int | None
+    """(int | None): Longest encoded roman word length; None when empty."""
+
+
+# ******************************************************************************
+def _projectCounter(counter: Counter[str]) -> _Contribution:
+    """Projects one vocabulary's word counter through the index pipeline.
+
+    Applies the same steps as the aggregate rebuild — normalized arabic
+    frequency accumulation, arabic-to-roman encoding with the unmapped-
+    character assertion, homonym tracking, and roman word-length statistics
+    — scoped to a single counter, so a per-vocabulary contribution equals
+    that vocabulary's slice of the aggregate rebuild.
+
+    Args:
+        counter (Counter[str]): The vocabulary's raw arabic words and
+            frequencies.
+
+    Returns:
+        _Contribution: The projected frequencies, homonym map, and length
+        statistics; an empty counter yields empty projections and None
+        statistics.
+
+    Raises:
+        AssertionError: If a word contains characters outside the
+            Arabic->Roman encoding map. The assertion message names the
+            offending word.
+
+    Example:
+        >>> from collections import Counter
+        >>> from romanalfaz.engine import _projectCounter
+        >>> _projectCounter(Counter({"کتاب": 10})).romanFreq["KTAB"]
+        10
+    """
+    arabicFreq: Counter[str] = Counter()
+    romanFreq: Counter[str] = Counter()
+    rm2ar: defaultdict[str, dict[str, int]] = defaultdict(dict)
+    minLen: int | None = None
+    maxLen: int | None = None
+
+    for arWord, freq in counter.items():
+        # STAGE 2b mirror: distinct surface forms that normalize to the same
+        # key have their frequencies summed.
+        arabicFreq[normalize(arWord)] += freq
+
+        # STAGE 3 mirror: encode to the roman representation, fencing words
+        # with characters outside the map.
+        encRomanWord, undef = tafseerUrduAr2Rm(arWord)
+        assert undef == 0, f"{undef} unmapped character(s) in word {arWord!r}"
+
+        romanFreq[encRomanWord] += freq
+
+        # STAGE 3 mirror: min/max encoded-roman word lengths. Homonyms
+        # (multiple arabic words sharing one roman key) repeat the same
+        # length, so this is correct per-arabic-word as well as per-roman-key.
+        romanWordLength = len(encRomanWord)
+        if minLen is None or romanWordLength < minLen:
+            minLen = romanWordLength
+        if maxLen is None or romanWordLength > maxLen:
+            maxLen = romanWordLength
+
+        # STAGE 3 mirror: record or increment the arabic variant bound to
+        # this roman word.
+        if arWord not in rm2ar[encRomanWord]:
+            rm2ar[encRomanWord][arWord] = 0
+        rm2ar[encRomanWord][arWord] += freq
+
+    return _Contribution(arabicFreq, romanFreq, rm2ar, minLen, maxLen)
+
+
+# ******************************************************************************
 def _buildDefaultIndexArtifact(symPath: Path) -> bytes:
     """Compiles a vocabulary file into precompiled index artifact bytes.
 
