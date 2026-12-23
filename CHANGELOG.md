@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [0.3.0a4] - 2026-12-23
+
 ### Added
 - Bundled precompiled default index (`DefaultIndex.raif`): the default-engine
   cold start loads it instead of rebuilding it — about 1.8× faster at 5k
