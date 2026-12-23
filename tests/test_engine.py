@@ -6,9 +6,11 @@
 import hashlib
 import json
 import os
+import random
 import subprocess
 import sys
 from collections import Counter, defaultdict
+from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import mock_open, patch
 
@@ -73,6 +75,162 @@ def _suggestTier1UnderSeed(seed: str, forceFallback: bool = False) -> list[dict]
     )
     assert proc.returncode == 0, f"suggest failed under seed {seed}:\n{proc.stderr}"
     return json.loads(proc.stdout)
+
+
+BACKBONE_SEEDS = (0, 12345)
+"""Seeds for the equivalence backbone's operation RNG; sequences are reproducible."""
+
+BACKBONE_WORD_POOL = ["کتاب", "دنیا", "کلام", "ضرورت", "كتاب", "دوسرا"]
+"""Verified-mappable pool words; all five distinct roman keys collide with built-in keys."""
+
+BACKBONE_QUERIES = ("kitab", "aa")
+
+BACKBONE_SEGMENTATION_PHRASE = "میںنےکھایاکتابپڑھی"
+"""Codepoints copied from test_benchmark.py:74."""
+
+BACKBONE_OPS_WITH_BUILT_IN = 10
+BACKBONE_OPS_CUSTOM_ONLY = 25
+
+
+def _backboneQueryOutput(ra):
+    """The user-visible query output for one backbone comparison.
+
+    Exact by contract: suggestion tiers flatten to field dicts and are
+    compared without normalization, because user-visible output must be
+    bit-identical between the delta state and a fresh rebuild.
+    """
+    roman = [
+        [[item._asdict() for item in tier] for tier in ra.suggest(word, distance=2)]
+        for word in BACKBONE_QUERIES
+    ]
+    return (
+        roman,
+        ra.wordSegmentation(BACKBONE_SEGMENTATION_PHRASE),
+        ra.hasWord("کتاب"),
+        ra.hasWord("قلم"),
+    )
+
+
+def _mutationQueryUnderSeed(seed: str, forceFallback: bool = False) -> dict:
+    """Runs a fixed mutation sequence in a subprocess pinned to a hash seed.
+
+    Mirrors ``_suggestTier1UnderSeed``: the hash seed must vary across
+    processes because set expansion order follows ``PYTHONHASHSEED``. The
+    child engine is mutated through the delta path (attach, add, replace,
+    remove) before the queries run, so seed-invariance covers mutation
+    output, not just reads.
+
+    Args:
+        seed (str): Value for ``PYTHONHASHSEED`` in the child interpreter.
+        forceFallback (bool): When true, stub out the artifact loader in the
+            child process so the default engine seeds via fallback compile.
+
+    Returns:
+        dict: The query output (suggest tiers, segmentation, hasWord probes)
+        as a JSON-decodable mapping.
+    """
+    fallbackStub = ""
+    if forceFallback:
+        fallbackStub = (
+            "import romanalfaz.engine as _e\n"
+            "_e.loadDefaultIndex = lambda _p: None\n"
+        )
+    script = (
+        "import json\n"
+        "from romanalfaz import RomanAlfaz\n"
+        "from romanalfaz.engine import Vocabulary\n"
+        + fallbackStub
+        + "engine = RomanAlfaz()\n"
+        + "vocab = Vocabulary({'کتاب': 10, 'دنیا': 5})\n"
+        + "engine.addVocabulary(vocab)\n"
+        + "vocab.add('کلام', 3)\n"
+        + "vocab.replace('دنیا', 'ضرورت')\n"
+        + "vocab.remove('کتاب')\n"
+        + "exact, oneEdit, _ = engine.suggest('kitab', distance=1, maxPredictions=5)\n"
+        + "seg = engine.wordSegmentation('میںنےکھایاکتاب')\n"
+        + "print(json.dumps({'exact': [i._asdict() for i in exact],"
+        + " 'oneEdit': [i._asdict() for i in oneEdit], 'seg': seg,"
+        + " 'hasDunya': engine.hasWord('دنیا'), 'hasZrort': engine.hasWord('ضرورت')}))\n"
+    )
+    env = dict(os.environ, PYTHONHASHSEED=seed, PYTHONIOENCODING="utf-8")
+    proc = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env=env,
+    )
+    assert (
+        proc.returncode == 0
+    ), f"mutation sequence failed under seed {seed}:\n{proc.stderr}"
+    return json.loads(proc.stdout)
+
+
+def _runBackboneSequence(seed: int, includeBuiltIn: bool, forceFallback: bool) -> None:
+    """Runs one seeded operation sequence, asserting delta == oracle after every op.
+
+    Args:
+        seed (int): Seeds the operation RNG; the sequence is fully reproducible.
+        includeBuiltIn (bool): Whether the engine seeds the built-in base.
+        forceFallback (bool): When true, the artifact loader is stubbed to
+            ``None`` so seeding takes the fallback compile path.
+    """
+    rng = random.Random(seed)
+    with ExitStack() as stack:
+        if forceFallback:
+            stack.enter_context(
+                patch("romanalfaz.engine.loadDefaultIndex", lambda symPath: None)
+            )
+        engine = RomanAlfaz(includeBuiltIn=includeBuiltIn)
+        attached: list[tuple[Vocabulary, dict[str, int]]] = []
+        opCount = (
+            BACKBONE_OPS_WITH_BUILT_IN if includeBuiltIn else BACKBONE_OPS_CUSTOM_ONLY
+        )
+        for _ in range(opCount):
+            if attached and rng.random() < 0.15:
+                vocab, words = attached.pop(rng.randrange(len(attached)))
+                engine.removeVocabulary(vocab)
+            elif rng.random() < 0.25:
+                fresh = Vocabulary(
+                    {
+                        word: rng.randint(1, 20)
+                        for word in rng.sample(BACKBONE_WORD_POOL, rng.randint(1, 3))
+                    }
+                )
+                engine.addVocabulary(fresh)
+                attached.append((fresh, dict(fresh.counter)))
+            elif attached:
+                vocab, words = rng.choice(attached)
+                action = rng.choice(("add", "remove", "replace", "complete"))
+                if not words and action != "add":
+                    action = "add"  # an emptied vocabulary can only grow
+                if action == "add":
+                    word = rng.choice(BACKBONE_WORD_POOL)
+                    freq = rng.randint(1, 20)
+                    vocab.add(word, freq)
+                    words[word] = words.get(word, 0) + freq
+                elif action == "remove":
+                    word = rng.choice(list(words))
+                    vocab.remove(word)
+                    del words[word]
+                elif action == "replace":
+                    oldWord = rng.choice(list(words))
+                    newWord = rng.choice(BACKBONE_WORD_POOL)
+                    freq = words.pop(oldWord)
+                    vocab.replace(oldWord, newWord)
+                    words[newWord] = words.get(newWord, 0) + freq
+                else:
+                    vocab.setCompleted(
+                        rng.choice(list(words)), rng.choice((True, False))
+                    )
+            # else: nothing attached and the attach roll missed — skip this op.
+
+            deltaState = _deltaStructures(engine)
+            deltaOutput = _backboneQueryOutput(engine)
+            engine._recompileLookup()  # oracle: full rebuild over base + customs
+            context = (seed, includeBuiltIn, forceFallback)
+            assert _deltaStructures(engine) == deltaState, (*context, "structures")
+            assert _backboneQueryOutput(engine) == deltaOutput, (*context, "output")
 
 
 def _smallSymFixture(tmp_path) -> Path:
@@ -1295,6 +1453,144 @@ class TestBuiltInSeeding:
             fallback = RomanAlfaz()
         artifact = RomanAlfaz()
         assert _deltaStructures(fallback) == _deltaStructures(artifact)
+
+
+# ******************************************************************************
+class TestDeltaEquivalence:
+    """Equivalence hardening for the delta machinery (Tasks 2–3).
+
+    Hardening tests against landed code: every test here pins behavior the
+    delta path must preserve, and a failure is a defect in the machinery,
+    not a test to adjust.
+    """
+
+    def testBackboneCollisionPoolIsNonEmpty(self):
+        """The backbone pool must actually collide with built-in keys.
+
+        Review Focus 1 (custom words sharing a roman key with the built-in)
+        is only exercised when at least one pool word's roman key exists in
+        the default engine's index.
+        """
+        default = RomanAlfaz()
+        poolKeys = set(_projectCounter(Counter(BACKBONE_WORD_POOL)).romanFreq)
+        assert poolKeys & set(default.romanUrduSymSpell.words)
+
+    def testRandomizedSequencesMatchDeltaOracle(self):
+        """Seeded mutation sequences stay equal to the full-rebuild oracle.
+
+        Covers every construction configuration (built-in on/off × artifact/
+        fallback seeding) and operation kind (add/remove/replace/
+        setCompleted, attach/detach). After every operation the delta state
+        must equal a fresh ``_recompileLookup`` rebuild — structurally (empty
+        delete lists normalized away) and in exact user-visible output.
+        Runtime budget: ~5–6 s (oracle rebuilds with the built-in cost
+        ~125 ms each; custom-only sequences are cheap).
+        """
+        for seed in BACKBONE_SEEDS:
+            for includeBuiltIn in (True, False):
+                for forceFallback in (True, False):
+                    _runBackboneSequence(seed, includeBuiltIn, forceFallback)
+
+    def testMutationSequencesNeverRecompile(self):
+        """No mutation of any kind routes through the full-rebuild oracle.
+
+        Pins the cost guarantee: without this canary, a future edit could
+        silently revert mutations to full rebuilds while every equivalence
+        test still passes (they compare states, not call counts).
+        """
+        calls: list = []
+        for includeBuiltIn in (True, False):
+            calls.clear()
+            with patch.object(
+                RomanAlfaz, "_recompileLookup", lambda self: calls.append(1)
+            ):
+                vocab = Vocabulary({"کتاب": 10})
+                engine = RomanAlfaz(includeBuiltIn=includeBuiltIn)
+                engine.addVocabulary(vocab)
+                vocab.add("دنیا", 3)
+                vocab.setCompleted("کتاب", True)
+                vocab.replace("کتاب", "كتاب")
+                vocab.remove("دنیا")
+                engine.removeVocabulary(vocab)
+            assert calls == [], f"a mutation recompiled at includeBuiltIn={includeBuiltIn}"
+
+    def testEmptyDeleteListsDoNotAffectQueries(self):
+        """Deletion's leftover empty delete lists stay query-invisible.
+
+        Verified symspellpy behavior: delete_dictionary_entry prunes the word
+        from delete-variant lists but leaves empty lists behind. Queries must
+        match a never-built engine exactly despite the cosmetic internal
+        divergence (the backbone normalizes it away structurally; this guard
+        pins that queries never see it).
+        """
+        empty = RomanAlfaz(includeBuiltIn=False)
+        ra = RomanAlfaz([Vocabulary({"کلام": 5})], includeBuiltIn=False)
+        ra.vocabularies[0].remove("کلام")
+        # precondition: the cosmetic divergence actually exists
+        assert any(not lst for lst in ra.romanUrduSymSpell.deletes.values())
+        for query in ("klam", "kalam", "kitab", "aa"):
+            assert ra.suggest(query, distance=2) == empty.suggest(query, distance=2)
+        assert (
+            ra.wordSegmentation(BACKBONE_SEGMENTATION_PHRASE)
+            == empty.wordSegmentation(BACKBONE_SEGMENTATION_PHRASE)
+        )
+
+    @pytest.mark.parametrize("includeBuiltIn", [True, False])
+    def testLengthStatsTrackOracleAcrossCombinations(self, includeBuiltIn):
+        """min/max stats equal the oracle's across base+custom combinations.
+
+        Covers the includeBuiltIn=False case where base stats are None: the
+        stats must follow the custom snapshots alone, in both directions
+        (longest word added, then removed; vocabulary detached).
+        """
+        engine = RomanAlfaz(includeBuiltIn=includeBuiltIn)
+        vocab = Vocabulary({"کتاب": 10})
+        engine.addVocabulary(vocab)
+
+        def checkStatsAgainstOracle():
+            stats = (engine.minRomanWordLength, engine.maxRomanWordLength)
+            engine._recompileLookup()
+            assert (engine.minRomanWordLength, engine.maxRomanWordLength) == stats
+
+        checkStatsAgainstOracle()  # base + custom
+        vocab.add("ضرورت", 4)      # ZRORT (5) — longer than KTAB (4)
+        checkStatsAgainstOracle()
+        vocab.remove("کتاب")
+        checkStatsAgainstOracle()
+        engine.removeVocabulary(vocab)
+        checkStatsAgainstOracle()  # base alone — or None stats without it
+
+    def testDeleteLongestWordKeepsLookupsCorrect(self):
+        """Deleting the longest word rescans the length bound; lookups stay correct.
+
+        Verified symspellpy behavior: delete_dictionary_entry rescans the
+        maximum word length in O(N) only when the deleted word was the
+        longest. A stale bound would silently prune lookups.
+        """
+        v = Vocabulary({"کتاب": 10, "ضرورت": 4})
+        ra = RomanAlfaz([v], includeBuiltIn=False)
+        v.remove("ضرورت")  # ZRORT (5) was the longest key
+        exact, _, _ = ra.suggest("ktab", distance=1)
+        assert any(item.arabic == "کتاب" for item in exact)
+        assert ra.hasWord("کتاب")
+        assert not ra.hasWord("ضرورت")
+
+    def testMutationOutputIsInvariantAcrossHashSeeds(self):
+        """Delta-mutation output is identical under different hash seeds.
+
+        Extends the read-only seed-invariance pins to the mutation path: the
+        child engine attaches a vocabulary and mutates it (add/replace/remove)
+        before querying, so set-expansion order under PYTHONHASHSEED is
+        exercised through the delta path, not just reads.
+        """
+        assert _mutationQueryUnderSeed("0") == _mutationQueryUnderSeed("12345")
+
+    @pytest.mark.parametrize("seed", ["0", "12345"])
+    def testMutationOutputIsPathInvariantUnderSeeds(self, seed):
+        """Artifact-seeded and fallback-seeded engines agree after identical mutations."""
+        assert _mutationQueryUnderSeed(seed) == _mutationQueryUnderSeed(
+            seed, forceFallback=True
+        )
 
 
 # ******************************************************************************
